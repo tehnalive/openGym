@@ -57,10 +57,18 @@ export function loadTelegram({ timeoutMs = 8000 } = {}) {
 export function prepareTelegram(sdk) {
   sdk.ready?.()
   sdk.expand?.()
+  // Fullscreen (Bot API 8.0) drops Telegram's header bar: the app gets the whole screen and Telegram
+  // draws only the small Close / menu pills over it. Phones only: on desktop it just hides the window frame.
+  // Failures are harmless (older client, or the user's client refuses), the app stays in the normal sheet.
+  try {
+    if (/^(ios|android)$/.test(sdk.platform) && sdk.isVersionAtLeast?.('8.0') && !sdk.isFullscreen) sdk.requestFullscreen?.()
+    if (sdk.isVersionAtLeast?.('7.7')) sdk.disableVerticalSwipes?.()
+  } catch { /* keep the normal view */ }
   const update = () => {
     const root = document.documentElement
+    // The system inset (status bar, notch) and Telegram's own button row sit one under the other: they add up.
     for (const side of ['top', 'right', 'bottom', 'left']) root.style.setProperty('--tg-safe-' + side,
-      Math.max(0, Number(sdk.contentSafeAreaInset?.[side]) || 0, Number(sdk.safeAreaInset?.[side]) || 0) + 'px')
+      Math.max(0, (Number(sdk.contentSafeAreaInset?.[side]) || 0) + (Number(sdk.safeAreaInset?.[side]) || 0)) + 'px')
     if (sdk.viewportStableHeight > 0) root.style.setProperty('--tg-viewport-height', sdk.viewportStableHeight + 'px')
   }
   update()

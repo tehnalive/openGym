@@ -31,6 +31,16 @@ it('signals ready, expands, and updates safe areas without changing account pref
   cleanup(); expect(sdk.offEvent).toHaveBeenCalledTimes(3)
 })
 
+it('goes fullscreen on phones only, and adds the system and Telegram top insets', () => {
+  const mk = platform => ({ platform, isVersionAtLeast: () => true, requestFullscreen: vi.fn(), disableVerticalSwipes: vi.fn(), onEvent() {}, offEvent() {},
+    safeAreaInset: { top: 47 }, contentSafeAreaInset: { top: 45 } })
+  const phone = mk('ios'); prepareTelegram(phone)
+  expect(phone.requestFullscreen).toHaveBeenCalledOnce(); expect(phone.disableVerticalSwipes).toHaveBeenCalledOnce()
+  expect(document.documentElement.style.getPropertyValue('--tg-safe-top')).toBe('92px')
+  const desktop = mk('tdesktop'); prepareTelegram(desktop)
+  expect(desktop.requestFullscreen).not.toHaveBeenCalled()
+})
+
 it('marks the Telegram tab without persisting credentials and retains the barrier after router replaces the hash', () => {
   window.Telegram = { WebApp: { initData: 'secret-signed-data' } }
   expect(isTelegramLaunch()).toBe(true)
