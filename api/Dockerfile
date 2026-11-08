@@ -59,16 +59,21 @@ RUN RESVG="$(node -p "require('./package.json').dependencies['@resvg/resvg-js']"
 
 # Every module server.js imports from the api root has to be named here: the image carries nothing
 # else, and one that is missing only shows at boot, as ERR_MODULE_NOT_FOUND.
-COPY server.js telegram-auth.mjs telegram-notifications.mjs telegram-card.mjs push-messages.js nudge.js nudge-copy.js verify-error.js password.js rate-limit.js passkeys-store.js device-link.js media.js queue.js sync-stamps.js durable.js admin-socket.js recover.js shares.js trainer.js trainer-managed.js trainer-compliance.js trainer-templates.js ./
+COPY server.js telegram-auth.mjs telegram-notifications.mjs telegram-card.mjs push-messages.js nudge.js nudge-copy.js wrapped.js wrapped-copy.js verify-error.js password.js rate-limit.js passkeys-store.js device-link.js watch-relay.js media.js queue.js sync-stamps.js durable.js admin-socket.js recover.js net-guard.js shares.js trainer.js trainer-managed.js trainer-compliance.js trainer-templates.js ./
 COPY card-assets ./card-assets
 COPY coach ./coach
+COPY integrations ./integrations
 ENV NODE_ENV=production
 ENV PORT=3000
 EXPOSE 3000
 CMD ["node", "server.js"]
 
-HEALTHCHECK --interval=5m \
+# Every 30 s, so a fresh container reads "healthy" half a minute after it starts instead of after
+# five (TrueNAS and Portainer wait for it before they call the app running, #844).
+# wget is BusyBox's, already in the Alpine image, so nothing is added for it.
+HEALTHCHECK --interval=30s \
             --timeout=5s \
+            --start-period=20s \
             --retries=3 \
             CMD wget --spider -q "http://127.0.0.1:${PORT}/api/health" || exit 1
 

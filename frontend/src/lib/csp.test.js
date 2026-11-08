@@ -22,9 +22,11 @@ describe('web Content-Security-Policy', () => {
     expect(scripts).not.toContain("'unsafe-inline'")
     expect(scripts).not.toContain("'unsafe-eval'")
   })
-  it('keeps what the app needs: blob: media, frames only from itself and Telegram Web, the Telegram SDK, no plugins', () => {
+  it('keeps what the app needs: blob: media, narrow video frames, frames only from itself and Telegram Web, the Telegram SDK, no plugins', () => {
     expect(directive('img-src')).toContain('blob:')
     expect(directive('media-src')).toContain('blob:')
+    // Only YouTube's privacy-enhanced player (components/YouTubeVideo.jsx), not even this origin.
+    expect(directive('frame-src')).toEqual(['https://www.youtube-nocookie.com'])
     // Telegram Web embeds the Mini App in an iframe; nothing else may.
     expect(directive('frame-ancestors')).toEqual(["'self'", 'https://web.telegram.org'])
     // lib/telegram.js loads the Web App SDK from telegram.org.
