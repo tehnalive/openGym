@@ -3,7 +3,8 @@
 //
 //   1. The hooks. openGym's files carry only a few lines of ours, and docs/telegram/hooks.txt is the list of them. What
 //      is in the files now is compared with it both ways: a line that is gone is red, and so is one nobody wrote down.
-//   2. The fork's own tests: the app (frontend/src/fork), the server (its files in api/test) and the bot.
+//   2. The fork's own tests: the app (frontend/src/fork), the server (its files in api/test) and the bot. With them go
+//      openGym's tests that read every screen in src: its rules for rows, charts, glyphs and dates hold for ours too.
 //   3. The build, which lays the fork's name and look over openGym's files and stops when one of those lines has moved.
 //
 // `npm run fork:check -- --update` writes the list anew: after reading the difference, and with the reason of every new
@@ -41,9 +42,11 @@ if (!flag('hooks')) {
     console.log(`✗ Нет зависимостей. Выполните: ${missing.map(d => `npm --prefix ${d} ci`).join(' && ')}`)
     process.exit(1)
   }
+  const readsAll = ['design-review.test.js', 'components/BodyMap.test.jsx', 'components/Glyph.test.jsx', 'components/LineChart.test.jsx', 'lib/empty-placeholder.test.js',
+    'lib/i18n-plural.test.js', 'lib/ios-shake-undo.test.js', 'lib/streak-rule.test.js', 'lib/workout-at.test.js'].map(f => 'src/' + f).filter(f => existsSync(join(HERE, 'frontend', f)))
   const bot = readdirSync(join(HERE, 'integration')).filter(f => f.endsWith('.test.mjs')).map(f => 'integration/' + f)
   const jobs = [
-    ['Тесты приложения', node(join(HERE, 'frontend'), [VITEST, 'run', 'src/fork', '--maxWorkers=50%'])],
+    ['Тесты приложения', node(join(HERE, 'frontend'), [VITEST, 'run', 'src/fork', ...readsAll, '--maxWorkers=50%'])],
     ['Тесты сервера', node(join(HERE, 'api'), ['--test', '--test-concurrency=6', ...found.tests, 'test/openapi-routes.test.js'])],
     ['Тесты бота', node(HERE, ['--test', ...bot])],
     ['Сборка с именем и видом форка', node(join(HERE, 'frontend'), [VITE, 'build', '--logLevel', 'warn'])],
