@@ -23,7 +23,8 @@ paths:
       description: |
         Signs in (or creates) the profile bound to the Telegram account in the signed `initData`
         string the Mini App was launched with. The server verifies the HMAC with the bot token and
-        rejects data older than five minutes. Names, usernames and `initDataUnsafe` never link or
+        rejects data older than five minutes, unless the request also carries a live session of the same
+        Telegram account (a page loaded again): that is answered as signed in, without a new cookie. Names, usernames and `initDataUnsafe` never link or
         grant anything. Answers 403 `telegram-unavailable` when Telegram sign-in is not configured
         (no valid `TELEGRAM_BOT_TOKEN`, or a malformed `TELEGRAM_ALLOWED_IDS`), which is a server
         setting and not a refusal of the account.

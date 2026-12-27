@@ -109,11 +109,21 @@ export function detect(win) {
 /** The language a diary opened by the trainer is shown in: the trainer's, carried in the flag; else what the app would pick. */
 export const shownLang = (i, fallback) => (i && i.lang) || fallback
 
+/** Loads the page at `url`, also from a sheet. A sheet sits on a history entry of its own and steps back over it as it
+ *  closes (Modals.jsx). After a real tap (not a scripted click) that step comes when the load has already begun, and the
+ *  browser drops the load: the sheet closed and nothing happened. So the load waits for the step. */
+function load(win, url) {
+  const go = () => win.location.assign(url)
+  if (!win.history?.state?.openGymSheet) return go()
+  const late = setTimeout(go, 500)   // a sheet that stays open makes no step
+  win.addEventListener('popstate', () => { clearTimeout(late); setTimeout(go) }, { once: true })
+}
+
 function enter(flag, { from, start }, win) {
   if (!ID_RE.test(String(flag.id))) return false
   const more = { ...(PLACES.includes(from) ? { from } : {}), ...(start ? { start: true } : {}) }
   try { win.sessionStorage.setItem(FLAG, JSON.stringify({ ...flag, name: String(flag.name || '').slice(0, 40), lang: typeof flag.lang === 'string' ? flag.lang : '', ...more })) } catch { return false }
-  win.location.assign(baseOf(win.location) + '?as=' + encodeURIComponent(flag.id) + '#/home')
+  load(win, baseOf(win.location) + '?as=' + encodeURIComponent(flag.id) + '#/home')
   return true
 }
 
@@ -142,7 +152,7 @@ export function leaveManagedMode(notice, win = window, to = info?.from || PLACES
   if (notice) { try { win.sessionStorage.setItem(NOTICE, String(notice)) } catch { /* the cabinet just opens */ } }
   // A new query string makes it a real page load: a change of the hash alone would keep this JavaScript world,
   // with the diary's storage names, running.
-  win.location.assign(baseOf(win.location) + '?m=out#' + to)
+  load(win, baseOf(win.location) + '?m=out#' + to)
 }
 /** Whether this page is the trainer's own app coming back from a client's diary, not a start of it. */
 export const cameBack = (win = window) => /[?&]m=out(&|$)/.test(win.location.search)

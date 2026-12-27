@@ -79,13 +79,12 @@ function ScheduleForm({ linkId, name, schedule, close, onSaved }) {
     setBusy(true); setError('')
     try {
       const own = Object.fromEntries(Object.entries(times).filter(([d, t]) => days.includes(Number(d)) && t !== time))
-      const r = await trainerApi.setSchedule(linkId, { days, time, ...(Object.keys(own).length ? { times: own } : {}), remind: remind && days.length > 0 })
+      const r = await trainerApi.setSchedule(linkId, { days, time, ...(Object.keys(own).length ? { times: own } : {}), remind })
       onSaved?.(r.schedule)
       close()
     } catch (e) { setError(errorText(e)); setBusy(false) }
   }
-  const on = remind && days.length > 0
-  const same = days.every(d => timeOf(d) === timeOf(days[0]))
+  const same = days.length > 0 && days.every(d => timeOf(d) === timeOf(days[0]))
   return <div className="sched">
     <h3 style={{ marginBottom: 4 }}>Расписание: {name}</h3>
     <div className="dim small" style={{ marginBottom: 12 }}>По каким дням занятия</div>
@@ -111,10 +110,10 @@ function ScheduleForm({ linkId, name, schedule, close, onSaved }) {
       <div style={{ minWidth: 0 }}>
         <div className="tt" style={{ fontSize: 15 }}>Напоминать в день занятия</div>
         <div className="dim small" style={{ lineHeight: 1.35 }}>
-          {!days.length ? '' : same ? 'В ' + remindAt(timeOf(days[0])) + '. ' : 'За час до занятия. '}Бот напишет вам в Telegram: «Сегодня к вам придёт {name}». Нужно, чтобы вы открывали бота.
+          {same ? 'В ' + remindAt(timeOf(days[0])) + '. ' : 'За час до занятия. '}Бот напишет вам в Telegram: «Сегодня к вам придёт {name}». Нужно, чтобы вы открывали бота.
         </div>
       </div>
-      <Switch checked={on} disabled={!days.length} aria-label="Напоминать" onChange={setRemind} />
+      <Switch checked={remind} aria-label="Напоминать" onChange={setRemind} />
     </div>
 
     {error && <div role="alert" className="small" style={{ color: 'var(--red)', margin: '8px 0', lineHeight: 1.4 }}>{error}</div>}

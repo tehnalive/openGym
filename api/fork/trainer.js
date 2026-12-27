@@ -132,7 +132,8 @@ export function checkSchedule(body) {
   if (!isRec(own) || !Object.entries(own).every(([d, t]) => /^[1-7]$/.test(d) && typeof t === 'string' && (t === '' || HHMM.test(t)))) return { error: 'time-invalid', text: 'Время указано неверно' };
   // Only what differs from the common time, on days that are in the week.
   const times = Object.fromEntries(Object.entries(own).filter(([d, t]) => days.includes(Number(d)) && t !== time));
-  return { schedule: { days, time, remind: body.remind === true && days.length > 0, ...(Object.keys(times).length ? { times } : {}) } };
+  // The reminder needs no weekday: a client who only comes on single dates has them in the calendar (expectedOn).
+  return { schedule: { days, time, remind: body.remind === true, ...(Object.keys(times).length ? { times } : {}) } };
 }
 
 /** The week as it is stored: it counts from the day it was first set, because the days before had no plan to keep to.
@@ -188,6 +189,14 @@ export function applyDates(link, changes, today) {
   if (Object.keys(dates).length > DATES_MAX) return false;
   if (Object.keys(dates).length) link.dates = dates; else delete link.dates;
   return true;
+}
+
+/** Makes a change of the plan. The reminder that already went today may go again only if today itself is different now. */
+export function replan(link, today, change) {
+  const was = expectedOn(link, today)?.time;
+  const done = change();
+  if (expectedOn(link, today)?.time !== was) delete link.lastRemindDate;
+  return done;
 }
 
 const minutes = hhmm => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));

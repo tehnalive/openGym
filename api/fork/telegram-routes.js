@@ -8,6 +8,14 @@ import { telegramLangCode, publicNotificationPreferences, validNotificationPrefe
 export function telegramRoutes({
   db, saveDb, json, readBody, readSession, audit, auditFail, strikeAddress, stateIdentityMatches, publicUser, sessionCookie, nameKey, claimFirstAdmin, INVITE_ONLY,
 }) {
+  // A window that loads its page again (a trainer back from a client's diary, «Обновить» in Telegram's menu) still has the
+  // data Telegram signed when it opened, by then too old to sign in with. The session made from it stands, so the data
+  // counts for that very account and for nobody else: it lets nobody in, and gives no new session.
+  async function stillSignedIn(req, initData) {
+    const identity = await validateTelegramInitData(initData, TELEGRAM_BOT_TOKEN, { maxAgeSeconds: 400 * 86400 });
+    const user = readSession(req);
+    return user && user.telegramId != null && String(user.telegramId) === String(identity.user.id) ? identity : null;
+  }
   return {
     // Preferences are stored on the Telegram-bound account, never on a caller-supplied chat id.
     'GET /api/telegram/notifications': async (req, res) => {
@@ -44,14 +52,18 @@ export function telegramRoutes({
     'POST /api/telegram/login': async (req, res) => {
       if (!TELEGRAM_LOGIN) return json(res, 403, { error: 'Telegram sign-in is unavailable', code: 'telegram-unavailable' });
       const body = await readBody(req);
-      let identity;
+      let identity, fresh = true;
       try {
         identity = await validateTelegramInitData(body.initData, TELEGRAM_BOT_TOKEN);
       } catch (error) {
         if (!(error instanceof TelegramAuthError)) throw error;
-        strikeAddress(req, 'telegram');
-        auditFail(req, 'auth.telegram.fail', { ok: false, msg: error.code });
-        return json(res, 401, { error: 'Telegram authentication failed', code: 'telegram-auth' });
+        fresh = false;
+        identity = error.code === 'AUTH_EXPIRED' ? await stillSignedIn(req, body.initData) : null;
+        if (!identity) {
+          strikeAddress(req, 'telegram');
+          auditFail(req, 'auth.telegram.fail', { ok: false, msg: error.code });
+          return json(res, 401, { error: 'Telegram authentication failed', code: 'telegram-auth' });
+        }
       }
       const telegramId = String(identity.user.id);
       const telegramProfile = { telegramUsername: identity.user.username || '', telegramPhotoUrl: identity.user.photo_url || '',
@@ -99,6 +111,7 @@ export function telegramRoutes({
         Object.assign(user, telegramProfile);
         try { saveDb(); } catch (error) { Object.assign(user, previous); throw error; }
       }
+      if (!fresh) return json(res, 200, { user: publicUser(user) });
       audit(req, 'auth.telegram.ok', { user });
       json(res, 200, { user: publicUser(user) }, { 'Set-Cookie': sessionCookie(user) });
     },

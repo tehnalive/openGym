@@ -359,9 +359,9 @@ test('the trainer sets the days a client comes; only for their own active link; 
   const list = (await who.coach.get('/api/trainer/clients')).body.clients;
   assert.deepEqual(list.find(c => c.linkId === l1).schedule, { days: [1, 3, 5], time: '18:30', remind: true, since });
   assert.equal(list.find(c => c.linkId === made.body.linkId).schedule, null);
-  // A managed client's link takes a schedule too; an empty day list switches the reminder off whatever was asked.
+  // A managed client's link takes a schedule too; with no weekday the reminder is for the single dates of the calendar.
   const m = await put(who.coach, made.body.linkId, { days: [], remind: true });
-  assert.deepEqual(m.body.schedule, { days: [], time: '', remind: false });
+  assert.deepEqual(m.body.schedule, { days: [], time: '', remind: true });
   // Bad input is refused and nothing changes.
   for (const bad of [{}, { days: 'x' }, { days: [0] }, { days: [8] }, { days: [1.5] }, { days: [1], time: '25:00' }, { days: [1], time: '9:5' }, { days: [1], remind: 'yes' }, { days: [1, 2, 3, 4, 5, 6, 7, 1] }]) {
     assert.equal((await put(who.coach, l1, bad)).status, 400, JSON.stringify(bad));

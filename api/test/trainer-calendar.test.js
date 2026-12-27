@@ -10,7 +10,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { boundPort } from './helpers.mjs';
-import { addDays, applyDates, checkDates, checkSchedule, expectedOn, reminderDecision, scheduleFrom } from '../fork/trainer.js';
+import { addDays, applyDates, checkDates, checkSchedule, expectedOn, reminderDecision, replan, scheduleFrom } from '../fork/trainer.js';
 import { complianceOf } from '../fork/trainer-compliance.js';
 import { calendarOf } from '../fork/trainer-calendar.js';
 
@@ -75,6 +75,21 @@ test('the reminder goes by the date: another time, a cancelled day, an added one
   assert.equal(at(link({ dates: { [SAT]: null } }), SAT, '11:00'), null);
   assert.equal(at(link({ dates: { [TUE]: '09:00' } }), TUE, '08:00'), 'send');
   assert.equal(at(link({ dates: { [SAT]: '20:00' } }), SAT, '11:00'), null);
+  // A client with no weekdays, only single dates, is reminded of too.
+  const single = { schedule: checkSchedule({ days: [], remind: true }).schedule, dates: { [TUE]: '09:00' } };
+  assert.deepEqual([at(link(single), TUE, '08:00'), at(link(single), SAT, '11:00')], ['send', null]);
+});
+
+test('a reminder that went today goes again only when today itself is another one now', () => {
+  const gone = more => link({ lastRemindDate: SAT, ...more });
+  const dates = (l, changes) => { assert.equal(replan(l, SAT, () => applyDates(l, checkDates({ changes }, TODAY).changes, SAT)), true); return 'lastRemindDate' in l; };
+  assert.equal(dates(gone(), [{ date: TUE, time: '09:00' }]), true, 'another day');
+  assert.equal(dates(gone(), [{ date: SAT, time: '12:00' }]), true, 'today, but the time it had');
+  assert.equal(dates(gone(), [{ date: SAT, time: '20:00' }]), false, 'today, later');
+  assert.equal(dates(gone(), [{ date: SAT, off: true }]), false, 'today, cancelled');
+  const week = (l, body) => { replan(l, SAT, () => { l.schedule = scheduleFrom(checkSchedule(body).schedule, l.schedule, SAT); }); return 'lastRemindDate' in l; };
+  assert.equal(week(gone(), { days: [1, 2, 6], time: '18:30', times: { 6: '12:00' }, remind: true }), true, 'a Tuesday more');
+  assert.equal(week(gone(), { days: [1, 6], time: '18:30', remind: true }), false, 'Saturday at the common time');
 });
 
 test('compliance: a cancelled day is not held against the client, a moved one is asked for where it went', () => {

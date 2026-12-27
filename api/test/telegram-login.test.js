@@ -207,6 +207,20 @@ test('invalid, stale, future and initDataUnsafe credentials cannot create users'
   assert.ok(!app.logs().includes(TOKEN) && !app.logs().includes('wrong-server-secret'));
 });
 
+test('a page loaded again with old launch data stays signed in, and only as the account of its own session', async t => {
+  const app = await start(t);
+  const old = { authDate: Math.floor(Date.now() / 1000) - 3600 };
+  const alice = await app.login(ALICE), bob = await app.login(BOB, { name: 'Боб' });
+  const again = (id, cookie, over) => app.call('/api/telegram/login', { method: 'POST', cookie, body: { initData: initData(id, { ...old, ...over }) } });
+  const back = await again(ALICE, alice.cookie);
+  assert.deepEqual([back.status, back.body.user.id, back.setCookie], [200, alice.body.user.id, []]);
+  assert.equal((await again(ALICE, undefined)).status, 401, 'no session');
+  assert.equal((await again(ALICE, bob.cookie)).status, 401, 'the session of another account');
+  assert.equal((await again(ALICE, alice.cookie, { token: 'wrong-server-secret' })).status, 401, 'not signed by Telegram');
+  assert.equal((await again(ALICE, alice.cookie, { authDate: Math.floor(Date.now() / 1000) + 601 })).status, 401, 'from the future');
+  assert.equal(app.db().users.length, 2);
+});
+
 test('unconfigured token, malformed token and malformed allowlist disable Telegram entrance', async t => {
   for (const env of [
     { TELEGRAM_BOT_TOKEN: '' }, { TELEGRAM_BOT_TOKEN: 'not-a-token' },

@@ -160,6 +160,7 @@ describe('a session', () => {
     expect(s.querySelectorAll('.tc-day')).toHaveLength(14)   // this week and the next: on a Sunday there is still a choice
     expect(day(s, 'Среда, 4 ноября').disabled).toBe(true)
     expect(button(s, 'Перенести').disabled).toBe(true)      // nothing changed yet
+    expect(s.textContent).not.toContain('уже есть занятие')
     click(day(s, 'Вторник, 10 ноября')); click([...s.querySelectorAll('.chip')].find(b => b.textContent === '20:00'))
     click(button(s, 'Перенести')); await flush()
     expect(put.mock.calls[0][0].changes).toEqual([{ date: '2026-11-05', off: true }, { date: '2026-11-10', time: '20:00' }])
@@ -194,7 +195,7 @@ describe('a session', () => {
     const chip = text => [...s.querySelectorAll('.chip')].find(b => b.textContent === text)
     expect(button(s, 'Записать').disabled).toBe(true)
     click(chip('Вася'))
-    expect(s.textContent).toContain('В этот день уже есть занятие в 10:00. Время изменится.')
+    expect(s.textContent).toContain('В этот день уже есть занятие в 10:00. Останется одно, новое.')
     click(chip('18:00'))
     expect(s.textContent).toContain('Рядом по времени: Мама, 18:30')
     click(day(s, 'Суббота, 7 ноября')); click(chip('10:00'))

@@ -78,19 +78,18 @@ describe('the schedule sheet', () => {
     expect(`${val('часы')}:${val('минуты')}`).toBe('19:00')
   })
 
-  it('the reminder switch says when it will remind, and is off without days', () => {
+  it('the reminder switch says when it will remind; without weekdays it is for the single dates of the calendar', () => {
     open(null)
     const sw = () => box.querySelector('[role=switch]')
-    expect(sw().disabled).toBe(true)
+    expect(sw().getAttribute('aria-checked')).toBe('false')
     expect(box.textContent).toContain('Напоминать в день занятия')
-    expect(box.textContent).not.toMatch(/В \d\d:\d\d\./)
+    expect(box.textContent).toContain('За час до занятия. ')
     click(day('Среда'))
-    expect(sw().disabled).toBe(false)
     expect(box.textContent).toContain('В 08:00. ')
     click(chip('18:00'))
     expect(box.textContent).toContain('В 17:00. ')
     click(sw()); expect(sw().getAttribute('aria-checked')).toBe('true')
-    click(chip('Очистить')); expect(sw().getAttribute('aria-checked')).toBe('false')
+    click(chip('Очистить')); expect(sw().getAttribute('aria-checked')).toBe('true')
     expect(remindAt('')).toBe('08:00'); expect(remindAt('09:30')).toBe('08:30'); expect(remindAt('00:20')).toBe('00:00')
   })
 

@@ -58,7 +58,7 @@ function DateForm({ session, date: start, today, onDay, close }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const client = clients.find(c => c.linkId === linkId)
-  const there = client && !session ? sessionOn(client, date, today) : null
+  const there = client && date !== session?.date ? sessionOn(client, date, today) : null
   const near = nearby(clients, date, time, linkId, today)
   const same = session && session.date === date && session.time === time
   const save = async () => {
@@ -78,7 +78,7 @@ function DateForm({ session, date: start, today, onDay, close }) {
     <CalendarStrip clients={clients} day={date} today={today} from={today} span={2} onDay={setDate} month={month} onMonth={setMonth} />
     <div className="tt sched-h">Время</div>
     <TimePicker time={time} onChange={setTime} />
-    {there?.state === 'planned' && <div className="dim small tc-hint">В этот день уже есть занятие{there.time ? ' в ' + there.time : ''}. Время изменится.</div>}
+    {there?.state === 'planned' && <div className="dim small tc-hint">В этот день уже есть занятие{there.time ? ' в ' + there.time : ''}. Останется одно, новое.</div>}
     {near.length > 0 && <div className="dim small tc-hint">Рядом по времени: {near.map(n => n.name + ', ' + n.time).join('; ')}</div>}
     {error && <div role="alert" className="small" style={{ color: 'var(--red)', margin: '8px 0', lineHeight: 1.4 }}>{error}</div>}
     <div className="sched-actions">

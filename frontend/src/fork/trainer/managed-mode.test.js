@@ -256,6 +256,24 @@ describe('entering and leaving', () => {
     expect(takeManagedNotice(win)).toBe('Не открылось')
     expect(takeManagedNotice(win)).toBe('')
   })
+
+  it('from a sheet the page loads only after the sheet has stepped back over its history entry, which would cancel the load', () => {
+    vi.useFakeTimers()
+    try {
+      const sheet = () => { let back; const win = Object.assign(fakeWindow(), { history: { state: { openGymSheet: true } }, addEventListener: (type, fn) => { if (type === 'popstate') back = fn } }); return { win, back: () => back() } }
+      const a = sheet()
+      enterManagedMode(ID, 'Мама', 'ru', a.win)
+      expect(a.win.location.assign).not.toHaveBeenCalled()
+      a.back(); vi.advanceTimersByTime(0)
+      expect(a.win.location.assign).toHaveBeenCalledExactlyOnceWith(`/?as=${ID}#/home`)
+      vi.advanceTimersByTime(5000)
+      expect(a.win.location.assign).toHaveBeenCalledTimes(1)
+      const b = sheet()   // a sheet that stays open steps nowhere
+      leaveManagedMode('', b.win)
+      vi.advanceTimersByTime(600)
+      expect(b.win.location.assign).toHaveBeenCalledExactlyOnceWith('/?m=out#/trainer')
+    } finally { vi.useRealTimers() }
+  })
 })
 
 describe('from the cabinet into a diary and back', () => {
