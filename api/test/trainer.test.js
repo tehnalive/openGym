@@ -353,9 +353,11 @@ test('the trainer sets the days a client comes; only for their own active link; 
 
   const ok = await put(who.coach, l1, { days: [5, 1, 3, 3], time: '18:30', remind: true, tz: 'Europe/Moscow' });
   assert.equal(ok.status, 200, ok.text);
-  assert.deepEqual(ok.body.schedule, { days: [1, 3, 5], time: '18:30', remind: true });
+  const { since } = ok.body.schedule;   // the day the week was first set (section 18), in the trainer's zone
+  assert.match(since, /^\d{4}-\d{2}-\d{2}$/);
+  assert.deepEqual(ok.body.schedule, { days: [1, 3, 5], time: '18:30', remind: true, since });
   const list = (await who.coach.get('/api/trainer/clients')).body.clients;
-  assert.deepEqual(list.find(c => c.linkId === l1).schedule, { days: [1, 3, 5], time: '18:30', remind: true });
+  assert.deepEqual(list.find(c => c.linkId === l1).schedule, { days: [1, 3, 5], time: '18:30', remind: true, since });
   assert.equal(list.find(c => c.linkId === made.body.linkId).schedule, null);
   // A managed client's link takes a schedule too; an empty day list switches the reminder off whatever was asked.
   const m = await put(who.coach, made.body.linkId, { days: [], remind: true });
@@ -364,7 +366,7 @@ test('the trainer sets the days a client comes; only for their own active link; 
   for (const bad of [{}, { days: 'x' }, { days: [0] }, { days: [8] }, { days: [1.5] }, { days: [1], time: '25:00' }, { days: [1], time: '9:5' }, { days: [1], remind: 'yes' }, { days: [1, 2, 3, 4, 5, 6, 7, 1] }]) {
     assert.equal((await put(who.coach, l1, bad)).status, 400, JSON.stringify(bad));
   }
-  assert.deepEqual((await who.coach.get('/api/trainer/clients')).body.clients.find(c => c.linkId === l1).schedule, { days: [1, 3, 5], time: '18:30', remind: true });
+  assert.deepEqual((await who.coach.get('/api/trainer/clients')).body.clients.find(c => c.linkId === l1).schedule, { days: [1, 3, 5], time: '18:30', remind: true, since });
   // Not another trainer's, not the client's own, not an unknown or ended link.
   assert.equal((await put(who.other, l1, { days: [2] })).status, 404);
   assert.equal((await put(who.c1, l1, { days: [2] })).status, 403);

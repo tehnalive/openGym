@@ -491,6 +491,7 @@ paths:
                         schedule: { type: object, nullable: true }
                         dates: { type: object, additionalProperties: { type: string, nullable: true }, description: 'The changes for single dates (see /api/trainer/links/{id}/dates).' }
                         trained: { type: array, items: { type: string }, description: 'The dates with a workout in the last 45 days. Only with the history opened.' }
+                        away: { type: array, items: { type: object, properties: { from: { type: string }, to: { type: string, nullable: true } } }, description: 'The pauses and the archive that touch those 45 days. Only when there were any.' }
                         plan: { type: object, additionalProperties: { type: string }, description: 'The routine the diary has for each of the next 14 days. Only for a client without Telegram.' }
                         compliance: { $ref: '#/components/schemas/TrainerCompliance' }
                   archived:
@@ -1369,7 +1370,9 @@ paths:
                     properties:
                       days: { type: array, items: { type: integer } }
                       time: { type: string }
+                      times: { type: object, additionalProperties: { type: string } }
                       remind: { type: boolean }
+                      since: { type: string, description: 'The day the week was first set, YYYY-MM-DD. The days before it are not planned days.' }
         '400':
           description: The days or the time are not valid.
         '401': { $ref: '#/components/responses/Unauthorized' }

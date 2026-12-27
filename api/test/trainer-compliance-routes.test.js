@@ -95,7 +95,7 @@ const writeState = (app, uid, workouts) => fs.writeFileSync(path.join(app.dir, `
 const lastDays = (n, from = TODAY) => Array.from({ length: n }, (_, i) => addDays(from, -1 - i));   // the n days ending yesterday
 const setSchedule = (c, id, days) => c.put(`/api/trainer/links/${id}/schedule`, { days, tz: 'UTC' });
 const row = async (c, id) => (await c.get('/api/trainer/clients')).body.clients.find(x => x.linkId === id);
-const old = db => { for (const l of db.trainerLinks) l.createdAt = '2026-01-01T10:00:00.000Z'; };   // links that began long ago
+const old = db => { for (const l of db.trainerLinks) { l.createdAt = '2026-01-01T10:00:00.000Z'; if (l.schedule) delete l.schedule.since; } };   // links and weeks that began long ago
 
 test('the client list: compliance for a client with the history open, null (and nothing else) without it', async t => {
   const { app, who } = await world(t, ['coach', 'c1', 'c2']);

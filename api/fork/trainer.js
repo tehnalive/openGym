@@ -107,8 +107,9 @@ export function summaryOf(S, grants) {
 
 // ---- the trainer's week: which days a client comes, and the reminder for it ----
 // Kept on the link, so it ends with the link. The trainer's own time zone is `user.trainer.tz`, sent by the app.
-//   schedule  { days, time, remind, times? }   the usual week: days as ISO weekdays 1 = Monday .. 7 = Sunday, the time
-//             'HH:MM' or '', and `times` for the days with a time of their own ({ "6": "12:00" })
+//   schedule  { days, time, remind, times?, since? }   the usual week: days as ISO weekdays 1 = Monday .. 7 = Sunday, the
+//             time 'HH:MM' or '', `times` for the days with a time of their own ({ "6": "12:00" }), and `since`, the day
+//             the week was first set (scheduleFrom)
 //   dates     { 'YYYY-MM-DD': 'HH:MM' | '' | null }   what is different on one date: a time (or '') = comes that day,
 //             null = does not. It wins over the week. A session moved to another day is one of each.
 export const REMIND_LEAD_MIN = 60;          // a reminder goes this long before the booked time
@@ -134,6 +135,13 @@ export function checkSchedule(body) {
   return { schedule: { days, time, remind: body.remind === true && days.length > 0, ...(Object.keys(times).length ? { times } : {}) } };
 }
 
+/** The week as it is stored: it counts from the day it was first set, because the days before had no plan to keep to.
+ *  A week that only changes keeps its day; one set before this was kept has none and counts for all days, as it did. */
+export function scheduleFrom(made, before, today) {
+  const since = before && Array.isArray(before.days) && before.days.length ? before.since : today;
+  return made.days.length && since ? { ...made, since } : made;
+}
+
 const isoWeekday = iso => new Date(iso + 'T12:00:00Z').getUTCDay() || 7;
 
 /** Whether the client comes on the date `iso`: { time, once? } (`once`: a change for this date), or null. A pause is a
@@ -143,7 +151,7 @@ export function expectedOn(link, iso) {
   if (own === null) return null;
   if (typeof own === 'string') return { time: own, once: true };
   const s = link && link.schedule, day = isoWeekday(iso);
-  if (!s || !Array.isArray(s.days) || !s.days.includes(day)) return null;
+  if (!s || !Array.isArray(s.days) || !s.days.includes(day) || (s.since && iso < s.since)) return null;
   return { time: (isRec(s.times) ? s.times[day] : undefined) ?? s.time ?? '' };
 }
 

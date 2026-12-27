@@ -10,7 +10,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { boundPort } from './helpers.mjs';
-import { addDays, applyDates, checkDates, checkSchedule, expectedOn, reminderDecision } from '../fork/trainer.js';
+import { addDays, applyDates, checkDates, checkSchedule, expectedOn, reminderDecision, scheduleFrom } from '../fork/trainer.js';
 import { complianceOf } from '../fork/trainer-compliance.js';
 import { calendarOf } from '../fork/trainer-calendar.js';
 
@@ -28,6 +28,21 @@ test('a weekday can have a time of its own, and only what differs is kept', () =
   assert.deepEqual(expectedOn(link(), MON), { time: '18:30' });
   assert.deepEqual(expectedOn(link(), SAT), { time: '12:00' });
   assert.equal(expectedOn(link(), TUE), null);
+});
+
+test('a week counts from the day it was first set: the days before had no plan to miss', () => {
+  const week = checkSchedule({ days: [1, 6], time: '18:30' }).schedule;
+  const first = scheduleFrom(week, null, SAT);
+  assert.deepEqual(first, { ...week, since: SAT });
+  assert.deepEqual([expectedOn({ schedule: first }, MON), expectedOn({ schedule: first }, SAT)], [null, { time: '18:30' }]);
+  const c = complianceOf({ workouts: [], schedule: first, link: link({ schedule: first }), today: TODAY, tz: 'UTC' });
+  assert.deepEqual([c.d7.planned, c.d30.planned, c.hasSchedule], [1, 1, true]);
+  // Changed: the same day. Emptied and set again: a new one. Set before this was kept: all days, as it was.
+  assert.equal(scheduleFrom(checkSchedule({ days: [2] }).schedule, first, TODAY).since, SAT);
+  const empty = scheduleFrom(checkSchedule({ days: [] }).schedule, first, TODAY);
+  assert.equal('since' in empty, false);
+  assert.equal(scheduleFrom(week, empty, TODAY).since, TODAY);
+  assert.equal('since' in scheduleFrom(week, { days: [3], time: '' }, TODAY), false);
 });
 
 test('a change for one date wins over the week, and one that says the same is not kept', () => {
@@ -86,6 +101,9 @@ test('the calendar names the days trained with the history opened, and the plan 
   assert.deepEqual(mine, { trained: [MON], plan: { '2026-12-28': 'Верх', '2027-01-04': 'Верх' } });
   assert.deepEqual(calendarOf({ grants: { history: true } }, S, TODAY), { trained: [MON] });
   assert.deepEqual(calendarOf({ grants: { measures: true } }, S, TODAY), {});
+  // The pauses and the archive of that time come along: a day of theirs is not a missed one.
+  const pauses = [{ from: '2026-10-01', to: '2026-10-05' }, { from: '2026-12-01', to: '2026-12-07', archived: true }, { from: '2026-12-26', to: null }];
+  assert.deepEqual(calendarOf({ grants: { history: true }, pauses }, S, TODAY).away, [{ from: '2026-12-01', to: '2026-12-07' }, { from: '2026-12-26', to: null }]);
   assert.deepEqual(calendarOf({ managed: true, grants: { history: true } }, null, TODAY), {});
   assert.deepEqual(calendarOf({ managed: true, grants: { history: true } }, { workouts: {}, routines: 5, week: 7 }, TODAY), { trained: [], plan: {} });
 });

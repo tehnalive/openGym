@@ -2,7 +2,7 @@
 // touch, and how routines get to a client. The routes are in trainer-routes.js, the pure rules in trainer.js and the
 // trainer-*.js files beside it.
 import { createWindow } from '../rate-limit.js';
-import { TRAINER_CLIENT_LIMIT, TOKEN_RE, ID_RE, hashToken, displayName, isTrainer, activeLinks, archivedLinks, currentLink, clientLink, inviteState } from './trainer.js';
+import { TRAINER_CLIENT_LIMIT, TOKEN_RE, ID_RE, hashToken, isTrainer, activeLinks, archivedLinks, currentLink, clientLink, inviteState } from './trainer.js';
 import { complianceOf } from './trainer-compliance.js';
 import { managedLinkFor, DOC_BYTES_MAX } from './trainer-managed.js';
 import { ASSIGN_MAX, cleanContent, addToDoc, buildOffer, pushOffer, readTemplates, withoutNotes, seenResult, rememberResult } from './trainer-templates.js';

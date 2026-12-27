@@ -50,7 +50,9 @@ export function checkCreate(body) {
 }
 
 /** A fresh document for a profile nobody has written to yet. */
-export const emptyManagedDoc = unit => ({ unit, weekStart: 1, workouts: [], bodyweight: [], measurements: [], customEx: [], routines: [] });
+// Without openGym's question about the body weight before every workout: the trainer writes in the middle of a session (the
+// switch is in the diary's settings, frontend/src/fork/trainer/ManagedSettings.jsx).
+export const emptyManagedDoc = unit => ({ unit, weighIn: false, weekStart: 1, workouts: [], bodyweight: [], measurements: [], customEx: [], routines: [] });
 
 /** Whether a document holds anything of a diary; a handover is only for a profile that holds nothing yet. */
 export function hasDiary(S) {
