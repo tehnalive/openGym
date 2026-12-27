@@ -7,7 +7,7 @@ import { SHARE_BOT, SHARE_APP } from './config.js';
 import {
   checkSchedule, TRAINER_CLIENT_LIMIT, CONSENT_VERSION, INVITE_DAYS, INVITE_DEFAULT_DAYS, INVITE_MAX_OPEN, GRANT_KEYS, CLIENT_LIMIT_MESSAGE, ID_RE,
   newToken, newId, hashToken, inviteLink, displayName, isTrainer, activeLinks, archivedLinks, currentLink, clientLink, inviteState, pruneInvites, checkGrants,
-  trimForTrainer, summaryOf, LABEL_MAX, checkPause, startPause, endPause, archiveLink, restoreLink, pauseOf, isPaused, ARCHIVE_LIMIT, consentCurrent, lifecycleNotice, checkDates, applyDates, scheduleFrom, replan,
+  trimForTrainer, summaryOf, LABEL_MAX, checkPause, startPause, endPause, archiveLink, restoreLink, pauseOf, isPaused, ARCHIVE_LIMIT, consentCurrent, lifecycleNotice, checkDates, applyDates, scheduleFrom,
 } from './trainer.js';
 import { dateIn } from './trainer-compliance.js';
 import { calendarOf } from './trainer-calendar.js';
@@ -552,8 +552,7 @@ export function trainerCabinetRoutes({
       const made = checkSchedule(body);
       if (made.error) return trainerFail(res, 400, made.error, made.text);
       if (!db.trainerLinks.includes(link) || link.status !== 'active') return trainerFail(res, 404, 'link-gone', 'Связь не найдена');
-      const today = trainerDayFor(user, body);
-      replan(link, today, () => { link.schedule = scheduleFrom(made.schedule, link.schedule, today); });
+      link.schedule = scheduleFrom(made.schedule, link.schedule, trainerDayFor(user, body));
       const undoZone = rememberZone(user, body);
       try { saveDb(); } catch (error) { undoZone(); throw error; }
       audit(req, 'trainer.schedule', { user, target: db.users.find(u => u.id === link.clientUid) });
@@ -571,9 +570,9 @@ export function trainerCabinetRoutes({
       if (!link) return trainerFail(res, 404, 'link-gone', 'Связь не найдена');
       const today = trainerDayFor(user, body), made = checkDates(body, today);
       if (made.error) return trainerFail(res, 400, made.error, made.text);
-      const kept = { dates: link.dates, lastRemindDate: link.lastRemindDate };
-      const undo = () => { for (const k of Object.keys(kept)) { if (kept[k] === undefined) delete link[k]; else link[k] = kept[k]; } };
-      if (!replan(link, today, () => applyDates(link, made.changes, today))) { undo(); return trainerFail(res, 409, 'dates-full', 'Слишком много разовых изменений. Поменяйте обычное расписание'); }
+      const kept = link.dates;
+      const undo = () => { if (kept === undefined) delete link.dates; else link.dates = kept; };
+      if (!applyDates(link, made.changes, today)) { undo(); return trainerFail(res, 409, 'dates-full', 'Слишком много разовых изменений. Поменяйте обычное расписание'); }
       const undoZone = rememberZone(user, body);
       try { saveDb(); } catch (error) { undo(); undoZone(); throw error; }
       audit(req, 'trainer.schedule', { user, target: db.users.find(u => u.id === link.clientUid) });

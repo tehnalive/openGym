@@ -30,6 +30,19 @@ function keepList() {
   } catch { /* full or blocked: the next visit waits for the answer */ }
 }
 
+const KNOWN = 'gym_trainer_links'
+/** The client was deleted, or closed the access: the copy of the diary on this device goes too (TRAINER_MODE.md 5.2). Only
+ *  of those this very trainer had in the list before, because another Telegram account may keep its own on this phone. */
+function dropGone(uid, ids) {
+  try {
+    const all = JSON.parse(localStorage.getItem(KNOWN)) || {}
+    const gone = (all[uid] || []).filter(id => !ids.includes(id)).map(id => 'm:' + id + ':')
+    const names = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i))
+    for (const name of names) if (gone.some(prefix => name.startsWith(prefix))) localStorage.removeItem(name)
+    localStorage.setItem(KNOWN, JSON.stringify({ ...all, [uid]: ids }))
+  } catch { /* no storage here: no copy either */ }
+}
+
 let reading = 0
 /** Read it all again. Only the newest answer counts. */
 export async function loadCabinet() {
@@ -45,8 +58,11 @@ export async function loadCabinet() {
     useCabinet.setState({ ...EMPTY, uid, me: { enabled: false } })
     keepList()
   } else if (me.status === 'fulfilled' && list.status === 'fulfilled') {
-    useCabinet.setState({ me: me.value.trainer, clients: list.value.clients || [], archived: list.value.archived || [], error: '' })
+    const clients = list.value.clients || [], archived = list.value.archived || []
+    useCabinet.setState({ me: me.value.trainer, clients, archived, error: '' })
     keepList()
+    // An archived diary the trainer keeps may hold entries not sent yet; a Telegram client's is only for reading.
+    dropGone(uid, [...clients, ...archived.filter(c => c.managed)].map(c => c.linkId))
   } else useCabinet.setState({ error: errorText((me.reason || list.reason)) })
 }
 

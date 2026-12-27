@@ -168,6 +168,7 @@ export function takeManagedNotice(win = window) {
 
 /* ---------------------------------------------------------------------------------- the network */
 
+const GONE = 'Дневник подопечного недоступен: он удалён, перенесён в архив или доступ закрыт.'
 const dataBase = id => `/api/trainer/managed/${id}/data`
 
 /** What to do with one request. `path` has no query; `search` is the query with its "?" or empty. `mode` is the kind of
@@ -246,7 +247,11 @@ function guardFetch(win, i) {
     headers.delete('x-opengym-user')
     const next = { ...(init || {}), method, headers, credentials: 'same-origin' }
     if (isReq && !(init && init.body) && method !== 'GET' && method !== 'HEAD') next.body = input.clone().body
-    const answer = real(target.base + r.path + r.search, next)
+    const answer = real(target.base + r.path + r.search, next).then(res => {
+      // Deleted, archived, or the client closed the access, also while the diary stands open: nothing can be saved there.
+      if (res.status === 404) leaveManagedMode(GONE, win)
+      return res
+    })
     // A read only diary remembers the revision the server has, to answer its own pushes with it (see 'swallow').
     return r.track ? answer.then(res => { res.clone().json().then(b => { if (b && Number.isFinite(b.rev)) { seen.rev = b.rev; seen.wid = typeof b.wid === 'string' ? b.wid : seen.wid } if (b && 'compliance' in b) setCompliance(b.compliance) }).catch(() => {}); return res }) : answer
   }

@@ -30,7 +30,12 @@ healthy() {
 }
 # Puts the images and the sources of a backup back and starts them. The data stays unless asked for.
 put_back() {
-  from=$1
+  from=$1 u=$dir/data.bak-unpack
+  # The data is unpacked beside first of all, so a full disk stops this before anything is changed.
+  if [ "$more" = with-data ]; then
+    $S rm -rf "$u"; $S mkdir "$u"
+    $S tar -C "$u" -xzf "$from/data.tar.gz" data || { $S rm -rf "$u"; die 'Данные из копии не распаковались. Ничего не менял.'; }
+  fi
   for i in api:local web:local bot:latest; do $S docker tag "$P-${i%%:*}:before-${from##*zhimolost-}" "$P-$i"; done
   # Only a whole set of sources may be laid over the folder: rsync deletes there what the set does not have.
   t=$(mktemp -d /var/tmp/zhimolost.XXXXXX)
@@ -38,8 +43,6 @@ put_back() {
   if $S tar -C "$t" -xzf "$from/sources.tar.gz"; then $S rsync -a --delete $KEEP --exclude=/catalogue/media "$t/" "$dir/"; else say 'Исходники из копии не распаковались. Образы прежние.'; fi
   $S rm -rf "$t"
   if [ "$more" = with-data ]; then
-    # Unpacked beside first, so a full disk stops this before the data of now is moved.
-    u=$dir/data.bak-unpack; $S rm -rf "$u"; $S mkdir "$u"; $S tar -C "$u" -xzf "$from/data.tar.gz" data
     dc stop api >/dev/null 2>&1
     aside=$dir/data.bak-$(date +%Y%m%d-%H%M%S); $S mv "$dir/data" "$aside"; $S mv "$u/data" "$dir/data"; $S rmdir "$u"
     say "Данные тоже прежние. Те, что были до этого, лежат в $aside"

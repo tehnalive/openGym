@@ -13,7 +13,7 @@ import { lazyView } from '../components/LazyView.jsx'
 import Home from '../views/Home.jsx'
 import Plan from '../views/Plan.jsx'
 import Workout from '../views/Workout.jsx'
-import { isManagedMode, isReadonlyMode, managedInfo, shownLang, leaveManagedMode, cameBack } from './trainer/managed-mode.js'
+import { isManagedMode, isReadonlyMode, managedInfo, shownLang, cameBack } from './trainer/managed-mode.js'
 import ManagedBar, { ManagedEnded } from './trainer/ManagedBar.jsx'
 import TrainerConsentGate from './trainer/TrainerConsent.jsx'
 import TrainerOfferGate from './trainer/TrainerOffer.jsx'
@@ -172,11 +172,11 @@ export function TelegramGate({ children }) {
     return () => clearTimeout(id)
   }, [waiting, failed])
   // A client's diary opened by their trainer: still inside Telegram, so the window's size and safe area follow it as in
-  // the rest of the app; and the diary must still be the trainer's to open (deleted, or another trainer's).
+  // the rest of the app; and the diary must still be the trainer's to open: asked at once, managed-mode.js acts on it.
   useEffect(() => {
     if (!isManagedMode()) return
     loadTelegram().then(prepareTelegram).catch(() => { /* a plain browser: nothing to follow */ })
-    api('/api/data/rev').catch(e => { if (e.status === 404) leaveManagedMode('Дневник подопечного недоступен: он удалён, перенесён в архив или доступ закрыт.') })
+    api('/api/data/rev').catch(() => { /* gone: the page is on its way back; no connection: the bar says so */ })
   }, [])
   if (!waiting) return children
   return <main lang="ru" className="telegram-entry" aria-busy={!failed}>

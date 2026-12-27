@@ -134,6 +134,18 @@ describe('the network guard', () => {
     expect(real).not.toHaveBeenCalled()
   })
 
+  it('a diary that is gone while it stands open sends the trainer back to the cabinet with the reason', async () => {
+    let status = 200
+    const win = fakeWindow({ fetchImpl: vi.fn(async () => new Response('{"rev":1}', { status })) })
+    installManagedGuards(win, { id: ID, name: 'Мама' })
+    await win.fetch('/api/data/rev')
+    expect(win.location.assign).not.toHaveBeenCalled()
+    status = 404
+    expect((await win.fetch('/api/data', { method: 'PUT', body: '{}' })).status).toBe(404)
+    expect(win.location.assign).toHaveBeenCalledWith('/?m=out#/trainer')
+    expect(takeManagedNotice(win)).toMatch(/^Дневник подопечного недоступен/)
+  })
+
   it('answers /api/me with the client, locally', async () => {
     const win = fakeWindow(); const real = win.fetch
     installManagedGuards(win, { id: ID, name: 'Мама' })

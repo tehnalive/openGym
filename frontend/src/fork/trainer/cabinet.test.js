@@ -43,6 +43,19 @@ describe('the cabinet\'s list', () => {
     expect(lastList().clients[1].dates).toEqual({ '2026-11-05': null })
   })
 
+  it('the copy of a diary leaves the device with the client, never one of another account', async () => {
+    const kept = () => Object.keys(localStorage).filter(k => k.startsWith('m:')).sort()
+    for (const id of ['a', 'b', 'c', 'other']) localStorage.setItem(`m:${id}:gym_state_v1`, '{}')
+    server([{ linkId: 'a' }, { linkId: 'b' }, { linkId: 'c' }]); await loadCabinet()
+    expect(kept()).toHaveLength(4)
+    mocks.api.mockImplementation(async path => (path === '/api/trainer/me' ? { trainer: { enabled: true } } : { clients: [{ linkId: 'a' }], archived: [{ linkId: 'b', managed: true }, { linkId: 'c', managed: false }] }))
+    await loadCabinet()
+    expect(kept()).toEqual(['m:a:gym_state_v1', 'm:b:gym_state_v1', 'm:other:gym_state_v1'])
+    as('coach-2'); server([]); await loadCabinet()
+    expect(kept()).toHaveLength(3)
+    localStorage.clear()
+  })
+
   it('goes with the role, and never while nobody is signed in', async () => {
     server([{ linkId: 'a', name: 'Аня' }]); await loadCabinet()
     server([], false); await loadCabinet()

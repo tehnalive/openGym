@@ -132,6 +132,7 @@ export function telegramMessages({ db, saveDb, userNow, readStateCached }) {
       if (!what) continue;
       const client = db.users.find(u => u.id === link.clientUid);
       link.lastRemindDate = now.date;
+      link.lastRemindTime = expectedOn(link, now.date)?.time ?? '';
       saveDb();
       if (what === 'send' && client && !client.disabled) void sendTelegramNotification(trainer.telegramId, reminderText(displayName(client), expectedOn(link, now.date)?.time));
     }

@@ -191,14 +191,6 @@ export function applyDates(link, changes, today) {
   return true;
 }
 
-/** Makes a change of the plan. The reminder that already went today may go again only if today itself is different now. */
-export function replan(link, today, change) {
-  const was = expectedOn(link, today)?.time;
-  const done = change();
-  if (expectedOn(link, today)?.time !== was) delete link.lastRemindDate;
-  return done;
-}
-
 const minutes = hhmm => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
 
 /** What the reminder tick does for one link right now. `now` = { date, hhmm } in the trainer's zone. 'send': tell the trainer; 'skip': mark the day done without a
@@ -208,7 +200,8 @@ export function reminderDecision(link, now) {
   if (!s || !s.remind || link.status !== 'active') return null;
   if (isPaused(link, now.date)) return null;   // on pause: no reminder, and nothing to mark as done
   const comes = expectedOn(link, now.date);
-  if (!comes || link.lastRemindDate === now.date) return null;
+  // Once for a day and its time: moved to another hour today it goes again, cancelled and put back it does not.
+  if (!comes || (link.lastRemindDate === now.date && (link.lastRemindTime ?? comes.time) === comes.time)) return null;
   const at = comes.time ? Math.max(0, minutes(comes.time) - REMIND_LEAD_MIN) : minutes(REMIND_DEFAULT_AT);
   const nowMin = minutes(now.hhmm);
   if (nowMin < at) return null;

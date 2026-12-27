@@ -102,6 +102,7 @@ export function telegramRoutes({
         saveDb();
         audit(req, 'auth.telegram.register', { user });
       }
+      if (!fresh) return json(res, 200, { user: publicUser(user) });
       // Refresh only this signed identity's metadata; names never grant/link accounts or roles.
       if (user.telegramUsername !== telegramProfile.telegramUsername || user.telegramPhotoUrl !== telegramProfile.telegramPhotoUrl
         || (telegramProfile.telegramLang && user.telegramLang !== telegramProfile.telegramLang)) {
@@ -111,7 +112,6 @@ export function telegramRoutes({
         Object.assign(user, telegramProfile);
         try { saveDb(); } catch (error) { Object.assign(user, previous); throw error; }
       }
-      if (!fresh) return json(res, 200, { user: publicUser(user) });
       audit(req, 'auth.telegram.ok', { user });
       json(res, 200, { user: publicUser(user) }, { 'Set-Cookie': sessionCookie(user) });
     },

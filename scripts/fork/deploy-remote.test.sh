@@ -19,7 +19,8 @@ exit 0
 E
 cat > "$W/bin/tar" <<'E'
 #!/bin/dash
-# FAIL_TAR=data: the disk is full while the diaries are being copied
+# FAIL_TAR=data: the disk is full while the diaries are being copied; unpack: while they are being put back
+[ "${FAIL_TAR:-}" != unpack ] || case " $* " in *" -xzf "*data.tar.gz*) echo half > "$2/half"; echo "tar: No space left on device" >&2; exit 2;; esac
 case "${FAIL_TAR:-} $*" in "data "*data.tar.gz*" -czf "*|"data "*"-czf "*data.tar.gz*) echo "tar: No space left on device" >&2; exit 2;; esac
 exec /usr/bin/tar "$@"
 E
@@ -69,6 +70,8 @@ ok 'data, settings and pictures in place' '[ -s $A/data/db.json ] && [ -s $A/.en
 ok 'the copy has what the server wrote as it stopped' '/usr/bin/tar -xOzf $HOME/backups/zhimolost-20261227-aaaaaaaaa/data.tar.gz data/db.json | grep -q late'
 echo new >> "$A/data/db.json"; go back - > "$W/out" 2>&1; rc=$?
 ok 'back: exit 0, v1 runs, old sources, new entries stay' "[ $rc = 0 ] && [ \"\$(cat \$SIM/running)\" = v1 ] && [ \"\$(cat \$A/code.txt)\" = one ] && [ -e \$A/only-old.txt ] && grep -q new \$A/data/db.json"
+: > "$SIM/compose.log"; FAIL_TAR=unpack go back - with-data > "$W/out" 2>&1; rc=$?
+ok 'back with data on a full disk: refused before anything is touched' "[ $rc = 1 ] && [ ! -s \$SIM/compose.log ] && grep -q new \$A/data/db.json && [ ! -e \$A/data.bak-unpack ]"
 go back - with-data > "$W/out" 2>&1; rc=$?
 ok 'back with data: the copy is back, what was there is aside' "[ $rc = 0 ] && ! grep -q new \$A/data/db.json && grep -q late \$A/data/db.json && grep -q new \$A/data.bak-2*/db.json && [ ! -e \$A/data.bak-unpack ]"
 echo broken > "$HOME/backups/zhimolost-20261227-aaaaaaaaa/data.tar.gz"; : > "$SIM/compose.log"; go back - with-data > "$W/out" 2>&1; rc=$?
