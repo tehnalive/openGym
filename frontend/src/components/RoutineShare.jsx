@@ -13,6 +13,8 @@ import { speedUnitOf } from '../lib/speed.js'
 import { nav } from '../lib/nav.js'
 import { MOBILE, shareExport } from '../lib/mobile.js'
 import { DEMO } from '../lib/demo.js'
+import { isManagedMode } from '../lib/managed-mode.js'
+import { shareRoutineInTelegram } from './SharedPlan.jsx'
 import { copyText } from '../lib/clipboard.js'
 import { buildPlanBundle } from '../lib/plan-share.js'
 import { routineLink, routinePayloadFromUrl, ownPayloadFromLocation, ownServer, decodePayload, readRoutineBundle, importRoutineLink, FROM_MAX } from '../lib/routine-link.js'
@@ -63,7 +65,7 @@ function ShareRoutine({ routine, close }) {
   const go = async () => {
     setBusy(true)
     try {
-      const link = await routineLink(st, routine, { weights, from: named ? from : '', server: ownServer(globalThis.location, { mobile: MOBILE, demo: DEMO }) })
+      const link = await routineLink(st, routine, { weights, from: named ? from : '', server: isManagedMode() ? '' : ownServer(globalThis.location, { mobile: MOBILE, demo: DEMO }) })
       close()
       if (link.tooLong) {
         toast(t('That one’s too big for a link, so it goes as a plan file.'))
@@ -98,8 +100,12 @@ function ShareRoutine({ routine, close }) {
   </>
 }
 
-/** The share sheet for a routine ({ name, ex: [...] }, saved or built from a workout). */
-export const shareRoutineSheet = routine => ui().openSheet(close => <ShareRoutine routine={routine} close={close} />)
+/** The share sheet for a routine ({ name, ex: [...] }, saved or built from a workout). The fork: from Telegram it goes
+ *  out as the fork's own link (SharedPlan.jsx), which opens in the Mini App. A link to this server's page would end at
+ *  a sign-in screen in the friend's browser, where nobody without Telegram can get in. */
+export const shareRoutineSheet = routine => (useStore.getState().telegram?.status === 'ready'
+  ? shareRoutineInTelegram(routine)
+  : ui().openSheet(close => <ShareRoutine routine={routine} close={close} />))
 
 /* ------------------------------- receiving ------------------------------- */
 

@@ -2,6 +2,7 @@
 // link sign. While it is open it looks at the links, with a ping, every 5 s.
 import { useEffect } from 'react'
 import { useUI } from '../store/useUI.js'
+import { useStore } from '../store/useStore.js'
 import { t } from '../lib/i18n.js'
 import { fmtAgo } from '../lib/format.ts'
 import { checkLinks } from '../lib/device-link-live.js'
@@ -33,7 +34,10 @@ function detail(r) {
 }
 
 export function DevicesSheet({ close }) {
-  const fixes = { retry: syncNowWithToast, pair: () => { close(); pairAgain() }, connect: () => { close(); connectServer() }, signin: () => { close(); signInAgain() } }
+  // The fork: a Telegram profile has no passkey to sign in again with (SyncBanner.jsx leaves the button out too);
+  // opening the Mini App again signs it in.
+  const telegramAuth = useStore(s => s.telegram?.status === 'ready')
+  const fixes = { retry: syncNowWithToast, pair: () => { close(); pairAgain() }, connect: () => { close(); connectServer() }, signin: telegramAuth ? null : () => { close(); signInAgain() } }
   const { rows, checking } = useDeviceLink({ live: false })
   useEffect(() => {
     checkLinks({ ping: true })

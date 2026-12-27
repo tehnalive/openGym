@@ -18,6 +18,7 @@ vi.mock('./ServerSync.jsx', () => ({
 
 import { DevicesSheet } from './DevicesSheet.jsx'
 import { _setLangState } from '../lib/i18n-core.ts'
+import { useStore } from '../store/useStore.js'
 
 const row = (id, kind, state, over = {}) => ({ id, kind, state, speed: null, lastHeard: null, warn: false, fix: null, ...over })
 let host, root
@@ -37,6 +38,14 @@ describe('DevicesSheet', () => {
     expect(host.textContent).toContain('Offline')
     expect(host.textContent).toContain('Your changes wait on this phone')
     expect(host.querySelectorAll('button.dev-fix').length).toBe(2)
+  })
+  it('a profile from Telegram is not sent to the passkey sign-in (the fork)', async () => {
+    const signedOut = [row('server', 'server', 'offline', { warn: true, fix: 'server', action: 'signin' })]
+    await render(signedOut)
+    expect(host.querySelectorAll('button.dev-fix').length).toBe(1)
+    await act(async () => { useStore.setState({ telegram: { status: 'ready' } }) })
+    expect(host.querySelectorAll('button.dev-fix').length).toBe(0)
+    await act(async () => { useStore.setState({ telegram: { status: 'idle' } }) })
   })
   it('says changes wait only when some are pending', async () => {
     await render([row('server', 'server', 'offline', { warn: true, fix: 'server', action: 'retry' })])

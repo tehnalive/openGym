@@ -10,6 +10,7 @@ vi.mock('../lib/nav.js', async importOriginal => ({ ...(await importOriginal()),
 import { useStore } from '../store/useStore.js'
 import { useUI } from '../store/useUI.js'
 import SharedPlanGate, { sharePlanSheet } from './SharedPlan.jsx'
+import { shareRoutineSheet } from './RoutineShare.jsx'
 import { capturePendingShare, clearPendingShare } from '../lib/plan-link.js'
 import { EXDB } from '../lib/exercises.ts'
 
@@ -158,5 +159,40 @@ describe('sharePlanSheet', () => {
     await act(async () => { button(host, 'Создать ссылку и отправить').click() })
     await flush()
     expect(host.querySelector('[role=alert]').textContent).toContain('Слишком много')
+  })
+})
+
+describe('one routine, shared from its editor or from a finished workout', () => {
+  const upper = { id: 'r1', name: 'Верх', ex: [{ id: exId, sets: 3, reps: 8 }] }
+  beforeEach(() => {
+    const S = useStore.getState().S
+    useStore.setState({ S: { ...S, routines: [upper, { id: 'r2', name: 'Ноги', ex: [{ id: exId, sets: 4, reps: 6 }] }], week: { 1: ['r1'] } } })
+  })
+  afterEach(() => { useStore.setState({ telegram: { status: 'idle' } }) })
+
+  it('in Telegram goes out as a link into the Mini App, with this routine alone', async () => {
+    useStore.setState({ telegram: { status: 'ready' } })
+    let sent = null
+    mocks.api.mockImplementation(async (path, opts) => { sent = [path, JSON.parse(opts.body).bundle]; return { id: 'abcdefgh12', link: 'https://t.me/Gym_statsbot/zhim?startapp=p_abcdefgh12' } })
+    const openTelegramLink = vi.fn()
+    window.Telegram = { WebApp: { openTelegramLink } }
+    // A workout shared as a routine has no id of its own.
+    for (const routine of [upper, { name: 'Верх', ex: upper.ex }]) {
+      shareRoutineSheet(routine)
+      const host = renderTop()
+      expect(host.textContent).toContain('Поделиться тренировкой')
+      await act(async () => { button(host, 'Создать ссылку и отправить').click() })
+      await flush()
+      expect(sent[0]).toBe('/api/shares')
+      expect(sent[1].routines.map(r => r.name)).toEqual(['Верх'])
+      expect(sent[1].routines[0].ex).toHaveLength(1)
+      expect(decodeURIComponent(openTelegramLink.mock.calls.at(-1)[0])).toContain('Моя тренировка «Верх»')
+    }
+    delete window.Telegram
+  })
+
+  it('elsewhere keeps the sheet of openGym', () => {
+    shareRoutineSheet(upper)
+    expect(renderTop().textContent).toContain('Share with a friend')
   })
 })

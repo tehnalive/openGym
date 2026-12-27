@@ -17,27 +17,31 @@ const toast = m => ui().toast(m)
 
 /* ------------------------------- sending ------------------------------- */
 
+// One routine instead of the whole plan (components/RoutineShare.jsx sends it here in Telegram).
+const routineText = name => `Моя тренировка «${name}» в Жимолости. Откройте ссылку и добавьте её себе.`
 const shareText = name => name
   ? `Моя программа тренировок «${name}» в Жимолости. Откройте ссылку и добавьте её себе.`
   : 'Моя программа тренировок в Жимолости. Откройте ссылку и добавьте её себе.'
 
 export const sharePlanSheet = () => ui().openSheet(close => <SharePlan close={close} />)
+export const shareRoutineInTelegram = routine => ui().openSheet(close => <SharePlan routine={routine} close={close} />)
 
-function SharePlan({ close }) {
+function SharePlan({ close, routine = null }) {
   const [share, setShare] = useState(null)   // { id, link, expires }
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const name = 'Моя программа'
+  const name = routine ? routine.name || 'Тренировка' : 'Моя программа'
 
   const send = async link => {
-    const how = await sendLink(link, shareText(name))
+    const how = await sendLink(link, routine ? routineText(name) : shareText(name))
     if (how === 'copied') toast('Ссылка скопирована. Отправьте её другу.')
     else if (how === 'failed') setError('Не удалось открыть Telegram и скопировать ссылку. Выделите ссылку ниже и скопируйте вручную.')
   }
   const create = async () => {
     setBusy(true); setError('')
     try {
-      const bundle = buildPlanBundle(useStore.getState().S, name)
+      const S = useStore.getState().S
+      const bundle = buildPlanBundle(routine ? { ...S, routines: [routine], week: {}, programmes: {} } : S, name)
       const made = await api('/api/shares', { method: 'POST', body: JSON.stringify({ bundle }) })
       if (!made?.link) throw new Error('bad-response')
       setShare(made)
@@ -45,15 +49,17 @@ function SharePlan({ close }) {
     } catch (e) {
       setError(e?.status === 429 ? 'Слишком много ссылок за час. Попробуйте позже.'
         : e?.code === 'share-limit' ? 'Слишком много активных ссылок. Отзовите одну из прежних.'
-        : e?.status === 400 ? 'В программе пока нет упражнений.'
+        : e?.status === 400 ? (routine ? 'В тренировке пока нет упражнений.' : 'В программе пока нет упражнений.')
         : 'Не удалось создать ссылку. Проверьте соединение и повторите.')
     } finally { setBusy(false) }
   }
   return <>
-    <h3>Поделиться программой</h3>
+    <h3>{routine ? 'Поделиться тренировкой' : 'Поделиться программой'}</h3>
     {!share && <>
       <div className="dim small" style={{ marginBottom: 14, lineHeight: 1.4 }}>
-        Друг получит ссылку, которая откроет приложение с вашей программой и кнопкой «Добавить в мои программы». Тренировки, вес и настройки не передаются.
+        {routine
+          ? `Друг получит ссылку, которая откроет приложение с тренировкой «${name}» и кнопкой «Добавить в мои программы». Ваши записи и вес тела не передаются.`
+          : 'Друг получит ссылку, которая откроет приложение с вашей программой и кнопкой «Добавить в мои программы». Тренировки, вес и настройки не передаются.'}
       </div>
       <div className="small" style={{ color: 'var(--yellow)', marginBottom: 14, lineHeight: 1.4 }}>
         Ссылку сможет открыть любой, у кого она окажется, в том числе если ему перешлют сообщение. Ваше имя в Telegram будет видно.
@@ -63,7 +69,7 @@ function SharePlan({ close }) {
     </>}
     {share && <>
       <div className="dim small" style={{ marginBottom: 10, lineHeight: 1.4 }}>
-        Ссылка готова и будет работать всегда. Любой, у кого она есть, увидит программу.
+        Ссылка готова и будет работать всегда. Любой, у кого она есть, увидит {routine ? 'тренировку' : 'программу'}.
       </div>
       <input readOnly value={share.link} aria-label="Ссылка на программу" onFocus={e => e.target.select()}
         style={{ width: '100%', marginBottom: 14, boxSizing: 'border-box' }} />

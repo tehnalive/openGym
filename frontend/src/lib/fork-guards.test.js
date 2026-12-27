@@ -2,7 +2,7 @@
 // Each test fails when an upstream merge quietly puts the upstream version back. They read the
 // files themselves, like csp.test.js. If one fails after a merge: restore the fork's behaviour, do
 // not edit the test (unless the patch is deliberately retired: then update FORK_PATCHES.md too).
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -129,5 +129,18 @@ describe('deployment files', () => {
   })
   it('the dev server accepts the tunnel host from APP_HOST', () => {
     expect(read('frontend/vite.config.js')).toContain('allowedHosts')
+  })
+})
+
+describe('old iPhones', () => {
+  // Safari before 16.4 throws on a regular expression with a lookbehind, and one in the start-up path is a blank
+  // screen. scripts/check-bundle-syntax.mjs reads the built files but misses one the minifier wrote as a template.
+  it('no source file has a lookbehind', () => {
+    const files = readdirSync(join(root, 'frontend/src'), { recursive: true }).map(f => String(f).replace(/\\/g, '/'))
+      .filter(f => /\.(js|jsx|ts|tsx)$/.test(f) && !/\.test\./.test(f))
+    const found = files.filter(f => read('frontend/src/' + f).split('\n')
+      .some(l => !/^\s*(\/\/|\*|\/\*)/.test(l) && /\(\?<[=!]/.test(l)))
+    expect(files.length).toBeGreaterThan(300)
+    expect(found).toEqual([])
   })
 })
