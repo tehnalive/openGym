@@ -165,13 +165,6 @@ by the Capawesome Team (Robin Genz), a Capacitor wrapper around Google's ML Kit,
 available at <https://www.apache.org/licenses/LICENSE-2.0> and in the package's own `LICENSE` file.
 The decoded string is what openGym keeps; the photo itself is never stored.
 
-## Report card font
-
-The Telegram report card (`api/telegram-card.mjs`) is rendered with **Inter** (Copyright 2020 The Inter
-Project Authors, https://github.com/rsms/inter), used under the **SIL Open Font License 1.1**. The font
-files and the license text are in `api/card-assets/` (`Inter-OFL.txt`). The card's body outlines are the
-MuscleMap geometry described above.
-
 ## Garmin watches: the Connect IQ Mobile SDK
 
 The phone's link to the openGym Garmin watch app (docs/GARMIN.md) uses Garmin's **Connect IQ

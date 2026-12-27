@@ -13,10 +13,14 @@ media are licensed separately (NOTICE.md).
 
 ## This fork
 
-This checkout is the Telegram Mini App fork «Жимолость» (see UPSTREAM.md). The patches on top of upstream are
-listed in [docs/telegram/FORK_PATCHES.md](docs/telegram/FORK_PATCHES.md); read it before touching the files it names.
-`npm run fork:check` (repo root) checks that they are still in place and runs their guard tests: run it after every
-upstream merge and before every deploy. Merge procedure: UPSTREAM.md, «How to update from upstream».
+This checkout is «Жимолость», a Telegram Mini App made from openGym. Its code lives in `frontend/src/fork/`, `api/fork/`
+and `integration/`; openGym's own files carry only short hooks, listed in
+[docs/telegram/hooks.txt](docs/telegram/hooks.txt) and explained in
+[docs/telegram/FORK_PATCHES.md](docs/telegram/FORK_PATCHES.md). Put new code into those folders, add lines to openGym's files
+rather than change them, never delete openGym's code (hide it at run time) and never edit its tests.
+`npm run fork:check` (repo root, 20 s) before every commit that touches openGym's files and before every deploy;
+`npm run fork:merge` takes over a new openGym release. Both are explained in
+[docs/telegram/UPDATING.md](docs/telegram/UPDATING.md).
 
 ## Project layout
 

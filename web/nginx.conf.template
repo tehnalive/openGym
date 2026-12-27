@@ -32,8 +32,7 @@ server {
     # youtube-nocookie.com (an exercise's video, after a tap). Referrer-Policy stays same-origin: the
     # player asks for the origin as its referrer itself (YouTubeVideo.jsx). TLS and HSTS stay
     # the reverse proxy's job (see SECURITY.md).
-    # No X-Frame-Options here: Telegram Web embeds the Mini App, and frame-ancestors in the
-    # policy names the only allowed parents (this origin and web.telegram.org).
+    add_header X-Frame-Options "DENY" always;
     add_header X-Content-Type-Options "nosniff" always;
     add_header Referrer-Policy "same-origin" always;
     add_header Content-Security-Policy "${CONTENT_SECURITY_POLICY}" always;
@@ -203,6 +202,7 @@ server {
     location ~* /assets/[^/]+-[A-Za-z0-9_-]+\.(js|css)$ {
         rewrite ^\Q${BASE_PATH}\E/(.*)$ /$1 break;
         add_header Cache-Control "public, max-age=31536000, immutable";
+        add_header X-Frame-Options "DENY" always;
         add_header X-Content-Type-Options "nosniff" always;
         add_header Referrer-Policy "same-origin" always;
         add_header Content-Security-Policy "${CONTENT_SECURITY_POLICY}" always;
@@ -214,7 +214,7 @@ server {
         # looked for the file under the prefix on disk. Same identity-when-empty rewrite here.
         rewrite ^\Q${BASE_PATH}\E/(.*)$ /$1 break;
         add_header Cache-Control "no-cache, must-revalidate";
-        # Telegram Web embeds the Mini App; frame-ancestors below restricts its parents.
+        add_header X-Frame-Options "DENY" always;
         add_header X-Content-Type-Options "nosniff" always;
         add_header Referrer-Policy "same-origin" always;
         add_header Content-Security-Policy "${CONTENT_SECURITY_POLICY}" always;
@@ -229,7 +229,7 @@ server {
     location ^~ ${BASE_PATH}/exercise-media/ {
         rewrite ^\Q${BASE_PATH}\E/(.*)$ /$1 break;
         add_header Cross-Origin-Resource-Policy "same-origin" always;
-        # Telegram Web embeds the Mini App; frame-ancestors below restricts its parents.
+        add_header X-Frame-Options "DENY" always;
         add_header X-Content-Type-Options "nosniff" always;
         add_header Referrer-Policy "same-origin" always;
         add_header Content-Security-Policy "${CONTENT_SECURITY_POLICY}" always;
@@ -237,7 +237,7 @@ server {
             rewrite ^\Q${BASE_PATH}\E/(.*)$ /$1 break;
             add_header Cache-Control "public, max-age=2592000, immutable";
             add_header Cross-Origin-Resource-Policy "same-origin" always;
-            # Telegram Web embeds the Mini App; frame-ancestors below restricts its parents.
+            add_header X-Frame-Options "DENY" always;
             add_header X-Content-Type-Options "nosniff" always;
             add_header Referrer-Policy "same-origin" always;
             add_header Content-Security-Policy "${CONTENT_SECURITY_POLICY}" always;
@@ -252,7 +252,7 @@ server {
         # looked for the file under the prefix on disk. Same identity-when-empty rewrite here.
         rewrite ^\Q${BASE_PATH}\E/(.*)$ /$1 break;
         add_header Cache-Control "public, max-age=2592000, immutable";
-        # Telegram Web embeds the Mini App; frame-ancestors below restricts its parents.
+        add_header X-Frame-Options "DENY" always;
         add_header X-Content-Type-Options "nosniff" always;
         add_header Referrer-Policy "same-origin" always;
         add_header Content-Security-Policy "${CONTENT_SECURITY_POLICY}" always;

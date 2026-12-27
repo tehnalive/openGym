@@ -1,6 +1,8 @@
 {
   "scripts": {
-    "fork:check": "node scripts/fork-check.mjs"
+    "fork:check": "node scripts/fork/check.mjs",
+    "fork:merge": "node scripts/fork/merge.mjs",
+    "fork:deploy": "node scripts/fork/deploy.mjs"
   },
   "devDependencies": {
     "js-yaml": "^4.1.0"

@@ -15,7 +15,7 @@ Start with `docs/telegram/README.md` and `docs/telegram/HANDOFF.md` for portable
 ## Source and ownership
 
 - The repository root is the openGym application fork. Preserve LICENSE and third-party NOTICE, especially exercise media restrictions.
-- `integration/` contains Telegram bot/deployment helpers. The canonical initData validator is `api/telegram-auth.mjs`; its integration entrypoint only reexports it.
+- The fork's code lives in `frontend/src/fork/`, `api/fork/` and `integration/` (the bot). openGym's own files carry only the hooks listed in `docs/telegram/hooks.txt`; `docs/telegram/UPDATING.md` says how to write new code so that updates stay easy. The canonical initData validator is `api/fork/telegram-auth.mjs`; its integration entrypoint only reexports it.
 - `.cache/` is ignored scratch/runtime data, never the implementation source.
 - Update `TELEGRAM_PLAN.md` and `KANBAN.md` with actual completion evidence. Do not mark real Telegram/Docker/server checks done from mocks alone.
 
@@ -23,7 +23,7 @@ Start with `docs/telegram/README.md` and `docs/telegram/HANDOFF.md` for portable
 
 Use Node 22+; current local checks may run Node 24. `node scripts/dev.mjs` starts local API+Vite without sending bot messages. `compose.telegram.yml` builds custom images; upstream prebuilt images do not contain our changes.
 
-Meaningful checks: `node --test integration/telegram-auth.test.mjs integration/telegram-bot.test.mjs`; API `node --test test/telegram-login.test.js`; frontend Telegram/store adoption tests and `npm run build`; `docker compose -f compose.telegram.yml config --quiet`. See recorded validation for exact names and environment limitations.
+Checks: `npm run fork:check` (hooks, the fork's own tests, the build; 20 s) for every change; `npm run fork:merge` runs all of openGym's tests too and names only what fails on our side. `docker compose -f compose.telegram.yml config --quiet` after a change of the compose file.
 
 ## Identity and secrets
 

@@ -28,11 +28,7 @@ services:
       # Hard rule: only :free models (or openrouter/free). A paid id keeps the Coach switched off.
       OPENROUTER_ONLY_FREE: ${OPENROUTER_ONLY_FREE:-1}
       COACH_OPENROUTER_NO_TRAINING: ${COACH_OPENROUTER_NO_TRAINING:-0}
-      # OpenRouter's free models allow about 50 requests a day per account, 20 a minute.
-      COACH_PER_USER_DAILY_MAX: ${COACH_PER_USER_DAILY_MAX:-5}
-      COACH_INSTANCE_DAILY_MAX: ${COACH_INSTANCE_DAILY_MAX:-20}
       COACH_JOB_TIMEOUT_MS: ${COACH_JOB_TIMEOUT_MS:-300000}
-      COACH_MAX_PAYLOAD_CHARS: ${COACH_MAX_PAYLOAD_CHARS:-150000}
       # Personal media sync needs additional owner-bound transport checks before enabling.
       MEDIA_UPLOADS: 0
       # Profiles come only from Telegram's signed launch data: no passkey, password or pairing routes.
@@ -54,7 +50,8 @@ services:
       context: .
       dockerfile: web/Dockerfile
       args:
-        APP_BUILD: telegram-20261227-zhimolost
+        # Shown in Settings next to the version. scripts/fork/deploy.mjs sets it; a build by hand is "telegram-local".
+        APP_BUILD: ${APP_BUILD:-telegram-local}
     restart: unless-stopped
     depends_on:
       - api
@@ -68,6 +65,11 @@ services:
       CF_CONNECTING_IP: ""
       BASE_PATH: ""
       MEDIA_UPLOAD_MAX: 48m
+      # openGym's own policy (web/Dockerfile) with three differences: Telegram's SDK is a script from telegram.org, Telegram
+      # Web shows the app in a frame of its own, and the start page's inline script is the fork's (its hash is computed by
+      # frontend/src/fork/skin/skin.test.js, which prints the line to put here when it changes). frame-ancestors overrides
+      # nginx's X-Frame-Options in every browser, so that header can stay as openGym sends it.
+      CONTENT_SECURITY_POLICY: "default-src 'self'; script-src 'self' https://telegram.org 'sha256-W8fS2Qyd8uvXglQ2Sj10ji9AgXJbxk8G4N8S+Oo0fMo='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; font-src 'self' data:; connect-src 'self' https: http:; worker-src 'self'; manifest-src 'self'; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self' https://web.telegram.org"
 
   bot:
     profiles: [telegram]

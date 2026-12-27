@@ -133,9 +133,8 @@ ENV MCP_PORT=3100
 # never applies to it). connect-src stays open to any https: and http: address: the Coach on a
 # device talks to the provider the person chose, an Ollama on their LAN included, and the update
 # check asks GitHub. Behind a proxy that injects a script of its own (analytics), set this to a
-# policy that allows it, or to "frame-ancestors 'none'" for the old header. Telegram needs https://telegram.org in script-src (the
-# Web App SDK is loaded from there) and web.telegram.org in frame-ancestors (Telegram Web embeds the app).
-ENV CONTENT_SECURITY_POLICY="default-src 'self'; script-src 'self' https://telegram.org 'sha256-Wqi5fH6OIweL0ltjJeJdrtc/t546soVS8Ll/wMQW7/M='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; font-src 'self' data:; connect-src 'self' https: http:; worker-src 'self'; manifest-src 'self'; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self' https://web.telegram.org"
+# policy that allows it, or to "frame-ancestors 'none'" for the old header.
+ENV CONTENT_SECURITY_POLICY="default-src 'self'; script-src 'self' 'sha256-AIZA94+ePJUA1DLGgoFzS0TprL/yucvyXR8PgM9r3Ak='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; font-src 'self' data:; connect-src 'self' https: http:; worker-src 'self'; manifest-src 'self'; frame-src https://www.youtube-nocookie.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 
 # Probe the port nginx was actually told to listen on (NGINX_PORT is configurable, so a
 # hardcoded http://localhost/ breaks on any instance that changed it), and address it as

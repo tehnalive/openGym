@@ -1,0 +1,230 @@
+# Что форк меняет в файлах openGym (сверено с v1.4.7).
+# Пишет `npm run fork:check -- --update`, сверяет `npm run fork:check`. Зачем нужна каждая строка: FORK_PATCHES.md.
+
+.gitignore
+  + # The fork: the tunnel's token on the server, and what local runs leave behind
+  + .secrets/
+  + .cache/
+  + .env.local
+  + test-results/
+  + playwright-report/
+
+CLAUDE.md
+  + ## This fork
+  + This checkout is «Жимолость», a Telegram Mini App made from openGym. Its code lives in `frontend/src/fork/`, `api/fork/`
+  + and `integration/`; openGym's own files carry only short hooks, listed in
+  + [docs/telegram/hooks.txt](docs/telegram/hooks.txt) and explained in
+  + [docs/telegram/FORK_PATCHES.md](docs/telegram/FORK_PATCHES.md). Put new code into those folders, add lines to openGym's files
+  + rather than change them, never delete openGym's code (hide it at run time) and never edit its tests.
+  + `npm run fork:check` (repo root, 20 s) before every commit that touches openGym's files and before every deploy;
+  + `npm run fork:merge` takes over a new openGym release. Both are explained in
+  + [docs/telegram/UPDATING.md](docs/telegram/UPDATING.md).
+
+api/Dockerfile
+  + # Fork («Жимолость»): its half of the api, and the renderer of the workout card. @resvg/resvg-js ships its native code as a
+  + # per-platform *optional* package, which --omit=optional above skips on purpose (it keeps the Agent SDK out). Install just
+  + # that one, for this image's architecture and musl, at the version the lockfile pins. Without it server.js still boots:
+  + # the workout report is sent as plain text instead of a PNG card.
+  + RUN RESVG="$(node -p "require('./package.json').dependencies['@resvg/resvg-js']")" \
+  + && case "$(uname -m)" in x86_64) A=x64 ;; aarch64) A=arm64 ;; *) A= ;; esac \
+  + && if [ -n "$A" ]; then npm install --no-save --no-package-lock --omit=dev --omit=optional --ignore-scripts "@resvg/resvg-js-linux-$A-musl@$RESVG"; fi \
+  + && npm cache clean --force
+  + COPY fork ./fork
+
+api/package-lock.json
+
+api/package.json
+  + "@resvg/resvg-js": "2.6.2",
+
+api/server.js
+  + import { createFork, isManaged } from './fork/index.js';   // Fork: first, it settles the environment (fork/config.js)
+  - function commitState(uid, cur, state, { overRead = false, stamped = false } = {}) {
+  + function commitState(uid, cur, state, { overRead = false, stamped = false, coachUid = null, ops = false } = {}) {   // Fork: coachUid, ops (fork/commit.js)
+  + const marked = fork.settleMarks(cur, state, { coachUid, stamped, ops });   // Fork: the trainer's mark on a workout
+  - if (report.changed) state._rev = curRev + 2;
+  + if (report.changed || marked) state._rev = curRev + 2;
+  + fork.onStateWrite(uid, cur, state);   // Fork: the workout report to the chat
+  + if (isManaged(user)) return null;         // Fork: a trainer's client without Telegram is a diary, not a login
+  - const publicUser = u => ({ id: u.id, name: u.name, admin: isAdmin(u), ...(isOwner(u) ? { owner: true } : {}), ...(oidcWayIn(u) ? { oidc: true } : {}) });
+  + const publicUser = u => ({ id: u.id, name: u.name, admin: isAdmin(u), ...(isOwner(u) ? { owner: true } : {}), ...(oidcWayIn(u) ? { oidc: true } : {}), ...fork.publicUser(u) });
+  + fork.removeAccount(u, removeAccount);   // Fork: shared plans, trainer links and the diaries only this trainer reaches
+  + // Fork: everything «Жимолость» adds to this server is in fork/ and is handed the helpers above.
+  + const fork = createFork({
+  + db, saveDb, json, readBody, readSession, audit, auditFail, tooMany, strikeAddress, userNow, DATA, UNREADABLE, readStateStrict, readStateCached,
+  + forClient, stateFile, commitState, removeAccount, publicUser, sessionCookie, nameKey, claimFirstAdmin, INVITE_ONLY,
+  + });
+  + Object.assign(THROTTLED, fork.throttled);
+  + ...fork.routes,
+  - json(res, 200, { ok: true, users: db.users.length, writable: true });
+  + json(res, 200, { ok: true, users: db.users.filter(u => !isManaged(u)).length, writable: true });
+  + ...fork.config(),
+  + ...fork.adminUser(u),
+  - startCadence({ users: () => db.users.filter(u => !u.disabled), userNow, skip: uid => !stateSummary(uid)?.consent });
+  + startCadence({ users: () => db.users.filter(u => !u.disabled && !isManaged(u)), userNow, skip: uid => !stateSummary(uid)?.consent });
+  + key = fork.routeKey(req, url.pathname) || key;   // Fork: its own routes with an id in the path
+  + if (fork.refuse(req, res, key)) return;          // Fork: no way in but Telegram, and never another account's diary
+
+frontend/src/App.jsx
+  + import { useForkShell, ForkLayer, TelegramGate } from './fork/shell.jsx'
+  - const permSteps = useStore(s => s.permSteps)
+  + const fork = useForkShell()
+  + const permSteps = useStore(s => s.permSteps) || fork.firstRun
+  - const lang = effectiveLang(S, config)
+  + const lang = fork.lang || effectiveLang(S, config)
+  - const setupDone = authed && ready && !needsMobileOnboarding && !permSteps
+  + const setupDone = !fork.managed && authed && ready && !needsMobileOnboarding && !permSteps
+  - const view = l => (!authed ? <Login /> : needsMobileOnboarding ? <MobileOnboarding /> : permSteps ? <PermissionSteps /> : (
+  + const view = l => fork.view(l) || (!authed ? <Login /> : needsMobileOnboarding ? <MobileOnboarding /> : permSteps ? <PermissionSteps /> : (
+  - <SyncBanner />
+  + <ForkLayer fork={fork} blocked={!authed || !!needsMobileOnboarding || !!permSteps}><SyncBanner /></ForkLayer>
+  - return <HashRouter><Shell /></HashRouter>
+  + return <TelegramGate><HashRouter><Shell /></HashRouter></TelegramGate>
+
+frontend/src/components/Avatar.jsx
+  + import ProfileAvatar from '../fork/ProfileAvatar.jsx'
+  + const user = useStore(s => s.user)
+  + if (!a && name && user?.avatarUrl) return <ProfileAvatar user={user} className={className} />   // the fork: the Telegram photo
+
+frontend/src/components/CheckinReminder.jsx
+  + import { miniApp } from '../fork/mini-app.js'
+  - keys.push('photos')
+  + if (!miniApp()) keys.push('photos')
+  - <Switch checked={r.on} onChange={on => save({ on, ...(on && !anySet ? { items: { photos: { every: 28, since: todayISO() }, ...(isOn(S, 'body') ? { weight: { every: 7, since: todayISO() } } : {}) } } : {}) })} aria-label={t('Remind me')} />
+  + <Switch checked={r.on} onChange={on => save({ on, ...(on && !anySet ? { items: { ...(miniApp() ? {} : { photos: { every: 28, since: todayISO() } }), ...(isOn(S, 'body') ? { weight: { every: 7, since: todayISO() } } : {}) } } : {}) })} aria-label={t('Remind me')} />
+
+frontend/src/components/CoachConsentSheet.jsx
+  + import CoachNotice from '../fork/CoachNotice.jsx'
+  + {server && <CoachNotice />}
+
+frontend/src/components/RoutineShare.jsx
+  + import { shareRoutineInTelegram, noOwnServer } from '../fork/SharedPlan.jsx'
+  - const link = await routineLink(st, routine, { weights, from: named ? from : '', server: ownServer(globalThis.location, { mobile: MOBILE, demo: DEMO }) })
+  + const link = await routineLink(st, routine, { weights, from: named ? from : '', server: noOwnServer() ? '' : ownServer(globalThis.location, { mobile: MOBILE, demo: DEMO }) })
+  - export const shareRoutineSheet = routine => ui().openSheet(close => <ShareRoutine routine={routine} close={close} />)
+  + export const shareRoutineSheet = routine => shareRoutineInTelegram(routine) || ui().openSheet(close => <ShareRoutine routine={routine} close={close} />)
+
+frontend/src/components/ServerSync.jsx
+  + import { inTelegram } from '../fork/telegram-store.js'
+  - const pwOn = () => passwordOn(useStore.getState?.()?.config)
+  + const pwOn = () => inTelegram() || passwordOn(useStore.getState?.()?.config)
+  + if (inTelegram()) return useStore.getState().bootTelegram({ again: true })
+
+frontend/src/components/TabBar.jsx
+  + import { isReadonlyMode } from '../fork/trainer/managed-mode.js'
+  + import { ReadonlyTabs, ourLastTab } from '../fork/trainer/tabs.jsx'
+  + if (user?.trainer) delete PARENT.trainer   // the cabinet has a tab of its own (ourLastTab)
+  + if (isReadonlyMode()) return <ReadonlyTabs Tab={Tab} cur={cur} go={switchTab} />
+  - <Tab active={on('library')} icon="dumbbell" label={t('Exercises')} onClick={() => switchTab('/library')} tour="tab-library" />
+  + {ourLastTab({ Tab, cur, user, go: switchTab })
+  + || <Tab active={on('library')} icon="dumbbell" label={t('Exercises')} onClick={() => switchTab('/library')} tour="tab-library" />}
+
+frontend/src/lib/audit.js
+  + import { FORK_LABELS, FORK_REASONS } from '../fork/audit.js'
+  + // The fork's events and reasons.
+  + Object.assign(LABELS, FORK_LABELS)
+  + Object.assign(REASONS, FORK_REASONS)
+
+frontend/src/lib/page-layout.js
+  - export const linkShown = (S, id) => !linksOff(S).includes(id)
+  + export const linkShown = (S, id) => STATS_LINKS.some(l => l.id === id) && !linksOff(S).includes(id)
+
+frontend/src/main.jsx
+  + import { startOurMediaSync } from './fork/setup.js'   // the fork, first of all (docs/telegram/FORK_PATCHES.md)
+  + import './fork/fork.css'
+  - startMediaSync(useStore)
+  + startOurMediaSync(useStore, startMediaSync)
+
+frontend/src/sheets.jsx
+  + import CoachMark from './fork/CoachMark.jsx'
+  + import { cardSnapshot } from './fork/card-snapshot.js'
+  + export const starterPlanDetails = id => PLAN_COPY[id]?.() ?? null   // the fork's first-run screen
+  + <CoachMark w={w} block />
+  + <CoachMark w={w} />
+  - snapshotFor: e => isCustomEx(EXIDX[e.id]) ? exerciseMuscleSnapshot(EXIDX[e.id]) : null,
+  + snapshotFor: e => isCustomEx(EXIDX[e.id]) ? exerciseMuscleSnapshot(EXIDX[e.id]) : cardSnapshot(EXIDX[e.id]),
+
+frontend/src/store/useStore.js
+  + import { telegramStore } from '../fork/telegram-store.js'
+  + // The fork: sign-in through Telegram (fork/telegram-store.js). `api` is openGym's own outside a Telegram window.
+  + const tg = telegramStore(set, get, () => ({ currentSession, readOwner, keepForPrevious, stopTimers, hasData, readStashes, writeStashes, stashKey, serverBase, clone, forgetSync, persist, restartedState, finishBoot,
+  + letGo: () => { clearTimeout(pushTm); pushTm = null; pushAgain = false; return [pushing, pulling] } }))
+  + const { api } = tg
+  + if (tg.on) return false
+  - return {
+  + return tg.extend({
+  - }
+  + })
+
+frontend/src/views/CoachIntake.jsx
+  + import CoachNotice from '../fork/CoachNotice.jsx'
+  + <CoachNotice />
+
+frontend/src/views/Home.jsx
+  + import { managedTitle } from '../fork/trainer/ManagedBar.jsx'
+  - <div><h1>{user ? t('Hi {0}', user.name) : 'openGym'}</h1><div className="sub">{today.toLocaleDateString(dateLocale(), { weekday: 'long', day: 'numeric', month: 'long' })}</div></div>
+  + <div>{managedTitle(user) || <><h1>{user ? t('Hi {0}', user.name) : 'openGym'}</h1><div className="sub">{today.toLocaleDateString(dateLocale(), { weekday: 'long', day: 'numeric', month: 'long' })}</div></>}</div>
+
+frontend/src/views/Plan.jsx
+  + import { planShareItem } from '../fork/SharedPlan.jsx'
+  + ...planShareItem(has),
+
+frontend/src/views/Settings.jsx
+  + import { AboutPage, AccountRows, TelegramMessages, TrainerSettings } from '../fork/settings.jsx'
+  + const telegram = useStore(s => s.telegram?.status === 'ready')
+  - user, mobile: MOBILE, offline, android, ios: MOBILE && ios, appIcons: MOBILE && !!platformNow(), demo: DEMO, wakeOK, hasMedia, pwOn, webauthn: webauthnOK(),
+  + telegram, user, mobile: MOBILE, offline, android, ios: MOBILE && ios, appIcons: MOBILE && !!platformNow(), demo: DEMO, wakeOK, hasMedia, pwOn, webauthn: webauthnOK(),
+  + {telegram && <TelegramMessages user={user} />}
+  - about: () => <>
+  + about: () => telegram ? <AboutPage /> : <>
+  - {!(MOBILE && user) && <Section title={MOBILE ? t('Your data') : DEMO ? t('Demo') : t('Account')}
+  + {telegram && <AccountRows user={user} community={community} />}
+  + {!(MOBILE && user) && !telegram && <Section title={MOBILE ? t('Your data') : DEMO ? t('Demo') : t('Account')}
+  + {ctx.telegram && <TrainerSettings />}
+  - {g.title === 'Connections' && !DEMO && !ctx.offline && <Row icon="chat" iconTint="var(--acc)" title={t('Use your subscription')}
+  + {g.title === 'Connections' && !DEMO && !ctx.offline && !ctx.telegram && <Row icon="chat" iconTint="var(--acc)" title={t('Use your subscription')}
+
+frontend/src/views/settings-pages.js
+  - if (!ctx.offline && !ctx.demo) {
+  + if (!ctx.offline && !ctx.demo && !ctx.telegram) {
+
+frontend/vite.config.js
+  + import { forkSkin } from './src/fork/skin/plugin.js'
+  - plugins: [react(), umami, flavor, swStamp, catalogueMedia],
+  + plugins: [...forkSkin(), react(), umami, flavor, swStamp, catalogueMedia],
+
+package.json
+  + "scripts": {
+  + "fork:check": "node scripts/fork/check.mjs",
+  + "fork:merge": "node scripts/fork/merge.mjs",
+  + "fork:deploy": "node scripts/fork/deploy.mjs"
+  + },
+
+# Свои файлы вне папок форка
+
+.env.telegram.example
+.github/README.md
+AGENTS.md
+NOTICE.fork.md
+UPSTREAM.md
+api/test/coach-openrouter-smoke.test.js
+api/test/fork-coach.test.js
+api/test/fork-routes.test.js
+api/test/server-telegram-only.test.js
+api/test/shares.test.js
+api/test/telegram-card-accent.test.js
+api/test/telegram-card.test.js
+api/test/telegram-fetch-stub.mjs
+api/test/telegram-login.test.js
+api/test/telegram-notifications.test.js
+api/test/trainer-compliance-routes.test.js
+api/test/trainer-compliance.test.js
+api/test/trainer-managed.test.js
+api/test/trainer-pause.test.js
+api/test/trainer-templates.test.js
+api/test/trainer.test.js
+compose.telegram.yml
+frontend/public/boot-mascot.webp
+scripts/catalogue/build-card-names.mjs
+scripts/check-telegram-local.mjs
+scripts/coach-openrouter-smoke.mjs
+scripts/dev.mjs

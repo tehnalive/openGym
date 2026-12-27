@@ -40,4 +40,4 @@ https://t.me/Gym_statsbot/zhim?startapp=p_<id>
 - Сервер проверяет только форму файла программы; полный разбор (`parsePlan`) делает приложение получателя: неизвестные упражнения отбрасываются, остальное добавляется через `mergePlan`.
 - Вне Telegram кнопка копирует ссылку.
 
-Проверено только автотестами (`api/test/shares.test.js`, `frontend/src/lib/plan-link.test.js`, `frontend/src/components/SharedPlan.test.jsx`); живой Telegram не использовался.
+Проверено только автотестами (`api/test/shares.test.js`, `frontend/src/fork/plan-link.test.js`, `frontend/src/fork/SharedPlan.test.jsx`); живой Telegram не использовался.
