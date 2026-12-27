@@ -5,7 +5,7 @@ import {
   alreadyAdded, addSharedPlan, rememberAdded, scheduleDays, exercisesWord, routinesWord, telegramShareUrl, sendLink,
 } from './plan-link.js'
 import { parsePlan, mergePlan } from './plan-share.js'
-import { EXDB } from './exercises.js'
+import { EXDB } from './exercises.ts'
 
 const exId = EXDB.find(e => e.bp !== 'cardio').id
 const bundleOf = (week = { 1: ['r1'], 3: ['r1'] }) => parsePlan({

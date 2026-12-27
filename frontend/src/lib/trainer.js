@@ -5,8 +5,8 @@
 // localStorage or in a backup: the client's data must not end up in the trainer's own profile.
 import { api } from './api.js'
 import { useStore } from '../store/useStore.js'
-import { loadOfWorkouts, muscleBalanceWindow, MUSCLE_NAME, inMuscleOrder } from './muscles.js'
-import { setsDone } from './history.js'
+import { loadOfWorkouts, muscleBalanceWindow, MUSCLE_NAME, inMuscleOrder } from './muscles.ts'
+import { setsDone } from './history.ts'
 import { t } from './i18n.js'
 
 export const SECTIONS = [

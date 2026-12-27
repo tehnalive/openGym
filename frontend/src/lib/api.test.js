@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { brandText } from './brand.js'
 import { webauthnOK, bio, BIO, passkeyError, api } from './api.js'
 import de from '../locales/de.js'
-import { _setLangState } from './i18n-core.js'
+import { _setLangState } from './i18n-core.ts'
 
 const originalPublicKeyCredential = window.PublicKeyCredential
 const originalCredentials = navigator.credentials

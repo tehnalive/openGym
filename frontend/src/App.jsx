@@ -1,49 +1,68 @@
 import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { DEMO } from './lib/demo.js'
+import { useDailyWebdav } from './lib/use-daily-webdav.js'
+import { offlineBuild } from './lib/build-caps.js'
 import { hideBoot } from './lib/boot.js'
 import { HashRouter, Routes, Route, Navigate, useNavigate, useLocation, useNavigationType } from 'react-router-dom'
 import { useStore } from './store/useStore.js'
 import { useUI } from './store/useUI.js'
 import { bindUI } from './components/ui.jsx'
-import { setWeightDecimals } from './lib/format.js'
+import { setWeightDecimals, isoOf } from './lib/format.ts'
+import { withWatchForm } from './lib/daily-form.js'
 import { accentValue, applyAccent } from './lib/accent.js'
 import { seasonAccent } from './lib/seasonal.js'
-import { setLang, useLang, baseLang } from './lib/i18n.js'
+import { setLang, useLang, baseLang, t } from './lib/i18n.js'
 import { effectiveLang } from './lib/default-lang.js'
 import { setPlayOnSilent, setVibrate, setAlarmBuzzer, setNativeBuzzer } from './lib/sound.js'
+import { setKnownBands } from './lib/bands.js'
 import { buzzAsAlarm } from './lib/rest-alert.js'
 import { api } from './lib/api.js'
 import { setNav, notePath, keyBefore, navToWorkout, nav } from './lib/nav.js'
-import { onGymReminderOpen } from './lib/gym-reminder.js'
+import { onGymReminderOpen, readGymConfig, readGymLeft, onGymLeft } from './lib/gym-reminder.js'
+import { startForgotten, keepGoing } from './lib/forgotten-phone.js'
+import { openForgottenPrompt } from './components/ForgottenPrompt.jsx'
 import { autoGymHere } from './lib/gym-auto.js'
-import { workoutVolume } from './lib/history.js'
-import { setSystemBarsLight } from './lib/system-bars.js'
+import { workoutVolume, pickedExerciseConfig } from './lib/history.ts'
+import { setSystemAccent, setSystemBarsLight } from './lib/system-bars.js'
+import { applyProfileSteps, profileStep } from './lib/weight-step.js'
+import { stepPlaces } from './lib/progression.ts'
+import { applyOrientation } from './lib/orientation.js'
 import { initBackButton } from './lib/back.js'
 import { installEdgeSwipeBack, BACK_PREVIEW_EVENT } from './lib/edge-swipe-back.js'
 import { pageMotion } from './lib/page-motion.js'
-import { startWatchSync, bindWatchAppActions, patchSetIn, watchStatus, watchClaimed, onWatchClaim } from './lib/watch-sync.js'
+import { startWatchSync, bindWatchAppActions, patchSetIn, watchStatus, watchClaimed, onWatchClaim, markDiscarded, notePhoneOpen, ensureWatchSet } from './lib/watch-sync.ts'
+import { buildSessionEntry } from './lib/session-start.js'
+import { EXIDX } from './lib/exercises.ts'
 import { readWatchPrefs, readWatchStatus } from './lib/watch-settings.js'
 import { startWatchRelay } from './lib/watch-relay.js'
-import { startPhoneWorkout } from './lib/phone-workout.js'
-import { stampWorkout } from './lib/sync-merge.js'
+import { startPhoneWorkout, setSessionDeadline } from './lib/phone-workout.js'
+import { stampWorkout } from './lib/sync-merge.ts'
 import { logWeighIn } from './lib/bodyweight.js'
 import { startWidgetSync } from './lib/widgets.js'
+import { startWidgetActions } from './lib/widget-logger.js'
 import { startWidgetLinks } from './lib/widget-links.js'
 import { startVoice, todayRoutineIds } from './lib/voice.js'
-import { startLiveActivitySync } from './lib/live-activity.js'
-import { useWakeLock } from './lib/wakelock.js'
+import { startLiveActivitySync, requestLiveFinish } from './lib/live-activity.js'
+import { syncPrefs } from './lib/device-prefs-sync.js'
+import CircuitPlayer from './components/CircuitPlayer.jsx'
+import { useCircuit, wireCircuit, restoreCircuit } from './store/useCircuit.js'
+import { useWakeLock, wantsWakeLock } from './lib/wakelock.js'
+import { useQuiet } from './lib/wakelock-quiet.js'
 import { installViewportGuard } from './lib/viewport-guard.js'
 import { installChipDrag } from './lib/hchips.js'
 import { syncPushSubscription } from './lib/push.js'
 import { MOBILE, nativePlatform } from './lib/mobile.js'
 import { isManagedMode, isReadonlyMode, managedInfo, shownLang, leaveManagedMode } from './lib/managed-mode.js'
 import { loadTelegram, prepareTelegram } from './lib/telegram.js'
-import { DEMO } from './lib/demo.js'
 import { isOn } from './lib/modules.js'
-import { useTour, tourState, openTour, readTour, shouldOffer, resumeAt } from './lib/tour.js'
-import { exitWorkoutEdit, startFlow, beginWorkout, bwSheet } from './sheets.jsx'
+import { useTour } from './lib/tour.js'
+import { useTourOffer } from './lib/tour-offer.js'
+import { exitWorkoutEdit, beginWorkout, bwSheet, finishWorkoutNow, confirmSheet } from './sheets.jsx'
 import Icon from './components/Icon.jsx'
+import { showsDashboard } from './lib/trainer-api.js'
 import TabBar from './components/TabBar.jsx'
 import ManagedBar, { ManagedEnded } from './components/ManagedBar.jsx'
+import { startOrPreview, startPickerSheet } from './components/StartSheets.jsx'
 import ScrollTopButton from './components/ScrollTopButton.jsx'
 import ErrorBoundary from './components/ErrorBoundary.jsx'
 import Modals from './components/Modals.jsx'
@@ -54,7 +73,7 @@ import TimerFlash from './components/TimerFlash.jsx'
 import { SeasonalLayer } from './components/Seasonal.jsx'
 import { WrappedLayer } from './components/WrappedEntry.jsx'
 import { openDeviceLinkRedeem } from './components/Passkeys.jsx'
-import { useAnimPacksBoot } from './components/Animations.jsx'
+import { useAnimPacksBoot, useAnimOffer } from './components/Animations.jsx'
 import { useNfcTagLinks } from './components/Nfc.jsx'
 import { useRoutineLinks } from './components/RoutineShare.jsx'
 import Login from './views/Login.jsx'
@@ -65,30 +84,31 @@ import TrainerConsentGate from './components/TrainerConsent.jsx'
 import TrainerOfferGate from './components/TrainerOffer.jsx'
 import FirstRunOnboarding, { needsFirstRunOnboarding as needsFirstRun } from './views/FirstRunOnboarding.jsx'
 import Home from './views/Home.jsx'
+import { tintCss } from './lib/streak-icons.js'
 import Plan from './views/Plan.jsx'
 import Workout from './views/Workout.jsx'
+import { lazyView as lazyViewOf } from './components/LazyView.jsx'
 
 // Screens most sessions never open (the Coach, the admin dashboard, photos, measurements, the
 // balance check) are their own chunks rather than part of the code every start parses: ~200 KB
 // of the main bundle. They are fetched once the app is idle after the start (the service worker
 // and the phone build hold them locally anyway), so by the time one is opened it renders at once,
 // in the same frame, as before; only a tap within the first moments can see one empty frame.
+// (components/LazyView.jsx: the same element tree before and after, so nothing remounts.)
 const views = []
-function lazyView(load) {
-  let View = null
-  const fetchIt = () => load().then(m => { View = m.default; return m })
-  const Lazy = lazy(fetchIt)
-  views.push(fetchIt)
-  return function LazyView(props) {
-    return View ? <View {...props} /> : <Suspense fallback={null}><Lazy {...props} /></Suspense>
-  }
-}
+const lazyView = load => lazyViewOf(load, views)
 const Admin = lazyView(() => import('./views/Admin.jsx'))
 const CoachChat = lazyView(() => import('./views/CoachChat.jsx'))
+const Connect = lazyView(() => import('./views/Connect.jsx'))
 const Measurements = lazyView(() => import('./views/Measurements.jsx'))
 const CoachIntake = lazyView(() => import('./views/CoachIntake.jsx'))
 const CoachSetup = lazyView(() => import('./views/CoachSetup.jsx'))
+const Assistants = lazyView(() => import('./views/Assistants.jsx'))
 const StructuralBalance = lazyView(() => import('./views/StructuralBalance.jsx'))
+const Tools = lazyView(() => import('./views/Tools.jsx'))
+const Journal = lazyView(() => import('./views/Journal.jsx'))
+// Upstream's trainer dashboard (docs/TRAINERS.md, TRAINERS=on): not the fork's trainer mode (TrainerHome below).
+const Trainer = lazyView(() => import('./views/Trainer.jsx'))
 // The tabs and screens past Home (Stats, History, the Library, Settings, ...) as well: a start
 // only needs Home, and these are fetched right behind it the same way.
 const RoutineEdit = lazyView(() => import('./views/RoutineEdit.jsx'))
@@ -107,9 +127,12 @@ const ReadonlyHistory = lazyView(() => import('./views/ReadonlyDiary.jsx').then(
 const ReadonlyMeasures = lazyView(() => import('./views/ReadonlyDiary.jsx').then(m => ({ default: m.ReadonlyMeasures })))
 const ReadonlyStats = lazyView(() => import('./views/ReadonlyDiary.jsx').then(m => ({ default: m.ReadonlyStats })))
 const ManagedSettings = lazyView(() => import('./views/ManagedSettings.jsx'))
+// The community library of the server (views/Community.jsx): only with LIBRARY=on and the module on.
+const Community = lazyView(() => import('./views/Community.jsx'))
 const SettingsRoute = lazyView(() => import('./views/Settings.jsx').then(m => ({ default: m.SettingsRoute })))
 // The app tour's overlay (components/Tour.jsx): fetched when it opens, never before.
-const Tour = lazy(() => import('./components/Tour.jsx'))
+const loadTour = () => import('./components/Tour.jsx')
+const Tour = lazy(loadTour)
 let viewsPrefetched = false
 const prefetchViews = () => {
   if (viewsPrefetched) return
@@ -135,7 +158,7 @@ function applyPrefs(theme, accent) {
   applyAccent(de, accent, de.dataset.theme)
   const meta = document.querySelector('meta[name="theme-color"]')
   if (meta) meta.content = de.dataset.theme === 'light' ? '#f2f2f7' : '#000000'
-  if (MOBILE) setSystemBarsLight(de.dataset.theme === 'light')
+  if (MOBILE) { setSystemBarsLight(de.dataset.theme === 'light'); setSystemAccent(accent) }
 }
 
 function Shell() {
@@ -146,8 +169,13 @@ function Shell() {
   // iOS: whether timer sounds get past the ring/silent switch (Settings → Sounds). Page-level,
   // so it is applied here on load and on change rather than at each beep.
   useEffect(() => { setPlayOnSilent(!!S.soundOnSilent) }, [S.soundOnSilent])
+  // The band names the set lines read (lib/bands.js), in step before this render's set lines.
+  setKnownBands(S.bands)
   // Settings → Vibrate, the same way: one page-level switch rather than a check at each buzz.
   useEffect(() => { setVibrate(S.vibrate !== false) }, [S.vibrate])
+  // Display and voice, kept in the profile so every device signed in
+  // shares them (lib/device-prefs-sync.js): a profile from another device is applied here.
+  useEffect(() => { syncPrefs(useStore.getState().S, useStore.getState().update) }, [S.prefs])
   // Android app: "Vibrate when the phone is on silent" sends the end-of-rest buzz through the
   // native side as an alarm (#375). buzzAsAlarm answers false off Android, so iOS buzzes as before.
   useEffect(() => { setAlarmBuzzer(MOBILE && S.vibrate !== false && S.vibrateOnSilent ? buzzAsAlarm : null) }, [S.vibrate, S.vibrateOnSilent])
@@ -159,6 +187,28 @@ function Shell() {
   // A client's diary opened by their trainer (lib/managed-mode.js): the app's own screens, minus everything that
   // belongs to the account, and a bar saying whose diary it is.
   const managed = isManagedMode()
+  // Backup to WebDAV (#582): this device's daily copy, when one is set up (lib/webdav-run.js). Never a client's diary.
+  useDailyWebdav(ready && !managed && !DEMO && !offlineBuild())
+  // A circuit's clock that was running before a reload carries on from where it is now.
+  useEffect(() => { if (!ready) return; wireCircuit(); restoreCircuit() }, [ready])
+  // Back from "Sign in with OpenRouter" on the admin card (lib/openrouter-signin.js): the code in
+  // the address is traded for the key, which becomes the instance's OpenRouter key. Admin only,
+  // English like the rest of the admin card.
+  useEffect(() => {
+    if (!user?.admin || MOBILE) return
+    import('./lib/openrouter-signin.js').then(async m => {
+      if (!m.isWebReturn()) return
+      const { api } = await import('./lib/api.js')
+      const r = await m.finishWebSignIn({
+        save: async key => {
+          await api('/api/admin/coach/connect', { method: 'POST', body: JSON.stringify({ provider: 'openrouter', type: 'apikey', token: key, account: 'OpenRouter sign-in' }) })
+          await api('/api/admin/coach/config', { method: 'POST', body: JSON.stringify({ provider: 'openrouter' }) })
+        }
+      }).catch(e => ({ ok: false, error: e.message }))
+      useUI.getState().toast(r.ok ? 'Signed in with OpenRouter. The Coach uses it now.' : 'OpenRouter sign-in failed: ' + r.error)
+      navigate('/admin', { replace: true })
+    }).catch(() => {})
+  }, [user?.admin])
   const isGuest = useStore(s => s.isGuest())
   const needsMobileOnboarding = useStore(s => s.needsMobileOnboarding)
   const permSteps = useStore(s => s.permSteps)
@@ -168,6 +218,8 @@ function Shell() {
     && !s.needsMobileOnboarding && !s.permSteps && (firstRunPreview || needsFirstRun(s.S, DEMO)))
   const langV = useLang()   // re-renders the whole shell when the language (pack) changes
   useEffect(() => { setNav(navigate) }, [navigate])
+  // Android: Settings → Screen orientation (#821), this device's own choice.
+  useEffect(() => { if (MOBILE) applyOrientation() }, [])
   const lastEditPath = useRef(loc.pathname)
   // Any in-app route exit, browser back included, returns to the persisted draft and asks for a
   // save decision. Reload needs no prompt because the draft itself is already in local storage.
@@ -186,6 +238,24 @@ function Shell() {
   // (Settings → Look & Home → Seasonal themes); the saved accent itself is never touched.
   const accent = seasonAccent(S) || accentValue(S)
   useEffect(() => { applyPrefs(S.theme, accent) }, [S.theme, accent])
+  // Settings → Icons: openGym's own or the emoji (components/Glyph.jsx, index.css .glyph).
+  useEffect(() => { document.documentElement.dataset.icons = S.icons === 'emoji' ? 'emoji' : 'opengym' }, [S.icons])
+  // Settings → Icons → your own streak flame and freeze: the tints around them come from their
+  // colour (lib/streak-icons.js tintCss), one <style> per page, emptied on Reset to default.
+  const ownTints = tintCss({ flameIcon: S.flameIcon, freezeIcon: S.freezeIcon })
+  useEffect(() => {
+    let el = document.getElementById('streak-icon-tints')
+    if (!ownTints) { el?.remove(); return }
+    if (!el) { el = document.createElement('style'); el.id = 'streak-icon-tints'; document.head.appendChild(el) }
+    el.textContent = ownTints
+  }, [ownTints])
+  // Sounds of one's own (lib/user-sounds.js) are wanted at the end of a rest, maybe with no
+  // network and the screen off: their files come down to this device as soon as they are known,
+  // not when they are first played. A missing one plays the chime meanwhile.
+  useEffect(() => {
+    if (!ready || !Array.isArray(S.sounds) || !S.sounds.length) return
+    import('./lib/user-sounds-files.js').then(m => m.ensureSoundFiles(S)).catch(() => {})
+  }, [ready, S.sounds])
   // 'system' needs to react live if the OS theme flips while the app is open, not just on
   // the next mount — a fixed 'dark'/'light' choice never re-fires this since matchMedia
   // isn't consulted for those.
@@ -199,11 +269,18 @@ function Shell() {
   // A profile that never picked a language follows the instance default or the browser (#303) —
   // worked out here, on this device, and never written into the synced state (lib/default-lang.js).
   const config = useStore(s => s.config)
+  const dashboard = showsDashboard(config)
   // A client's diary speaks the trainer's language (the flag from the cabinet), never the client's empty document's.
   const lang = managed ? shownLang(managedInfo(), effectiveLang(S, config)) : effectiveLang(S, config)
   useEffect(() => { setLang(lang, S.enParens?.[baseLang(lang)] ?? true, S.enOnly?.[baseLang(lang)] === true) }, [lang, S.enParens, S.enOnly])
   // Same shape as the language: a module-level display setting, pushed when it changes (#139).
-  useEffect(() => { setWeightDecimals(S.wdec) }, [S.wdec])
+  // The profile's weight step (Settings → Weight step, lib/weight-step.js) stands in for each lift's
+  // default step. Set while the shell renders, before the screens under it work out a step, and
+  // cheap enough to repeat. A step that needs two places (0.25) shows weights with two as well, or
+  // 52.25 would read 52.3.
+  applyProfileSteps(S)
+  const ownStep = profileStep(S)
+  useEffect(() => { setWeightDecimals(ownStep && stepPlaces(ownStep) >= 2 ? 2 : S.wdec) }, [S.wdec, ownStep])
   useEffect(() => { document.documentElement.lang = lang }, [langV, lang])
   // Forward navigation starts at the top; going back lands where you left off.
   // The position is recorded from scroll events rather than read at route
@@ -303,7 +380,12 @@ function Shell() {
     return () => window.cancelAnimationFrame(frame)
   }, [loc.pathname, navType])
   // bound to the workout, not to the route — checking Stats mid-session keeps the screen on
-  useWakeLock(!!S.active && !S.active.editingWorkoutId && S.keepAwake !== false)
+  // ...but not for ever: a workout left quiet for 15 min lets the screen lock (lib/wakelock-quiet.js)
+  const resting = useUI(u => !!(u.timer && !u.timer.ready && !u.timer.paused) || !!(u.work && !u.work.paused))
+  // a circuit clock counts too: an interval step can run 60 min untouched, and our release is global
+  const circuitOn = useCircuit(c => !!c.run && !c.run.ended && c.run.paused == null)
+  const quiet = useQuiet(S.active, resting || circuitOn)
+  useWakeLock(wantsWakeLock(S) && !quiet)
   // A running workout has the whole screen (v1.3.11): no tab bar, and the rest bar docks to the
   // bottom edge in its place. Its header's ⌄ goes back to the app, where the tab bar's Resume
   // brings it back. Finishing stays in the workout's own header and list, not in a bottom button
@@ -322,31 +404,19 @@ function Shell() {
   const telegramReady = useStore(s => s.telegram?.status === 'ready')
   // The first setup is through (sign-in or "Use on this device", and the phone's permission
   // steps): "Want a 1-minute tour?" once, on a profile with nothing logged yet, or "Finish the
-  // tour?" once after one was closed halfway (lib/tour.js). A moment after the screen settles,
-  // never over a sheet or a workout, and only once the copy is the account's own.
+  // tour?" once after one was closed halfway (lib/tour.js). In the first idle moment after the
+  // screen settles (lib/tour-offer.js): never over a sheet, a dialog or a workout, never right
+  // after a tap, and only once the copy is the account's own.
   const tour = useTour()
-  const tourAsked = useRef(false)
   // Not in a client's diary opened by the trainer, and not before the fork's own first-run welcome is through.
   const setupDone = authed && ready && !needsMobileOnboarding && !permSteps && !needsFirstRunOnboarding && !isManagedMode()
+  // Google Play: the one-time offer of sharper animations, once set up and not mid-workout.
+  useAnimOffer(setupDone && !inWorkout)
   // A tapped NFC sticker (components/Nfc.jsx): one that opened the app waits for the setup.
   useNfcTagLinks(setupDone)
   // A friend's routine link (components/RoutineShare.jsx): the same wait for the setup.
   useRoutineLinks(setupDone)
-  useEffect(() => {
-    if (!setupDone || tourAsked.current) return
-    const tm = setTimeout(() => {
-      const st = useStore.getState()
-      if (tourAsked.current || tourState() || st.S.active || useUI.getState().sheets.length || /^#\/workout/.test(window.location.hash || '')) return
-      const rec = readTour()
-      const at = resumeAt(rec)
-      const synced = !st.user || (st.sync?.status === 'ok' && st.sync.lastSynced > 0)
-      if (at) openTour({ kind: 'resume', at })
-      else if (shouldOffer(rec, st.S, { synced })) openTour({ kind: 'offer' })
-      else return
-      tourAsked.current = true
-    }, 1200)
-    return () => clearTimeout(tm)
-  }, [setupDone, S])
+  useTourOffer(setupDone, loadTour)
   // The boot screen in index.html covers the start; it goes once there is something to show.
   useEffect(() => { if (ready || authed) hideBoot() }, [ready, authed])
   if (!ready && !authed) return (
@@ -379,6 +449,8 @@ function Shell() {
       <Route path="/muscles" element={<Muscles />} />
       <Route path="/structural-balance" element={<StructuralBalance />} />
       <Route path="/measurements" element={<Measurements />} />
+      <Route path="/tools" element={<Tools />} />
+      <Route path="/journal" element={<Journal />} />
       <Route path="/settings" element={<ManagedSettings />} />
       {/* No exercise library, Coach, trainer screens or admin here: the client's account is not the trainer's to run. */}
       <Route path="*" element={<Navigate to="/home" replace />} />
@@ -396,13 +468,22 @@ function Shell() {
       <Route path="/history" element={<History />} />
       <Route path="/library" element={<Library />} />
       <Route path="/muscles" element={<Muscles />} />
+      {isOn(S, 'community') && <Route path="/community" element={<Community />} />}
       <Route path="/structural-balance" element={<StructuralBalance />} />
+      <Route path="/tools" element={<Tools />} />
+      <Route path="/journal" element={<Journal />} />
       <Route path="/progress-photos" element={<Navigate to="/stats" replace />} />
       {isOn(S, 'body') && <Route path="/measurements" element={<Measurements />} />}
-      <Route path="/trainer" element={<TrainerHome />} />
-      <Route path="/trainer/templates" element={<TrainerTemplates />} />
-      <Route path="/trainer/m/:linkId" element={<TrainerManaged />} />
-      <Route path="/trainer/:linkId" element={<TrainerClient />} />
+      {/* The fork's trainer mode (TG14). Upstream's dashboard answers at the same addresses, further down: only where the
+          server runs with TRAINERS=on (never with TELEGRAM_ONLY), and for someone who trains there. */}
+      {!dashboard && <Route path="/trainer" element={<TrainerHome />} />}
+      {!dashboard && <Route path="/trainer/templates" element={<TrainerTemplates />} />}
+      {!dashboard && <Route path="/trainer/m/:linkId" element={<TrainerManaged />} />}
+      {!dashboard && <Route path="/trainer/:linkId" element={<TrainerClient />} />}
+      {/* The MCP connector's consent screen (api/oauth.js): an assistant sent the browser here. */}
+      <Route path="/connect/:id" element={<Connect />} />
+      {/* Use your subscription: openGym as a connector in Claude, ChatGPT or Gemini (sub-connect-146). */}
+      <Route path="/assistants" element={<Assistants />} />
       <Route path="/settings" element={<SettingsRoute />} />
       <Route path="/settings/:page" element={<SettingsRoute />} />
       {/* The Coach screens gate themselves on the instance config; the routes exist whenever the
@@ -412,7 +493,12 @@ function Shell() {
       {isOn(S, 'coach') && <Route path="/coach/intake" element={<CoachIntake />} />}
       {isOn(S, 'coach') && <Route path="/coach/proposal" element={<Navigate to="/coach" replace />} />}
       {isOn(S, 'coach') && <Route path="/coach/setup" element={<CoachSetup />} />}
-      <Route path="/admin" element={user?.admin ? <Admin /> : <Navigate to="/home" replace />} />
+      {/* Until boot has asked /api/me, the cached user may be from before an admin grant (or there is
+          none yet): a reload on /admin waits for the answer instead of bouncing to Home. */}
+      <Route path="/admin" element={user?.admin ? <Admin /> : ready ? <Navigate to="/home" replace /> : null} />
+      {/* The dashboard decides for itself once the config is in, so a deep link survives the boot. */}
+      {user && dashboard && <Route path="/trainer" element={<Trainer />} />}
+      {user && dashboard && <Route path="/trainer/m/:id" element={<Trainer />} />}
       <Route path="*" element={<Navigate to="/home" replace />} />
     </Routes>
   ))
@@ -439,9 +525,11 @@ function Shell() {
       {!managed && <TrainerConsentGate blocked={!authed || !!needsMobileOnboarding || !!permSteps || needsFirstRunOnboarding} />}
       {/* A program the trainer handed to this client (TRAINER_MODE.md section 17): offered once the app is past sign-in. */}
       {!managed && <TrainerOfferGate blocked={!authed || !telegramReady || !!needsMobileOnboarding || !!permSteps || needsFirstRunOnboarding} />}
-      {!noTabs && <TabBar onStart={startFlow} />}
+      {!noTabs && <TabBar onStart={startOrPreview} onPick={startPickerSheet} />}
       {!noTabs && authed && <ScrollTopButton off={loc.pathname === '/workout'} path={loc.pathname} />}
       <RestTimer />
+      {/* A circuit's clock, the whole screen (lib/circuit.js): opened from its card in the workout. */}
+      <CircuitPlayer />
       <Modals />
       <Toast />
       <TimerFlash />
@@ -483,10 +571,14 @@ function Page({ loc, render, under = false, scrollY = 0, motion = 'fade' }) {
   </div>
 }
 
+/** What a widget, shortcut, Siri or NFC link may do. Starts go through the preview-aware start. */
+export const widgetLinkDeps = () => ({ getS: () => useStore.getState().S, nav, navToWorkout, start: startOrPreview, bwSheet, todayIds: todayRoutineIds, finishSheet: requestLiveFinish })
+
 export default function App() {
   const boot = useStore(s => s.boot)
   const telegram = useStore(s => s.telegram)
   const retryTelegram = useStore(s => s.bootTelegram)
+  const ready = useStore(s => s.ready)
   useEffect(() => { boot() }, [boot])
   // A client's diary opened by their trainer: still inside Telegram, so the window's size and safe area follow it
   // as in the rest of the app; and the diary must still be the trainer's to open (deleted, or another trainer's).
@@ -517,17 +609,62 @@ export default function App() {
       start: (ids, { bw = null, ...opts } = {}) => beginWorkout(ids, bw, opts),
       // The watch's weigh-in: logged as the phone's check-in logs one (today's replaces today's).
       weighIn: ({ w, at }) => useStore.getState().update(s => { logWeighIn(s, w, at) }),
+      // The watch's daily check-in (#1535): stored on its day as the phone's own, unless that day has one.
+      dailyForm: ({ form, at }) => {
+        const d = isoOf(new Date(at))
+        if (withWatchForm(useStore.getState().S.dayForm, d, form)) useStore.getState().update(s => { s.dayForm = withWatchForm(s.dayForm, d, form) || s.dayForm })
+      },
       // The watch removed its copies of deleted workouts from Apple Health: the phone's removal
       // runs again, finds them gone and stops retrying them.
       healthDeleted: () => { import('./lib/health-sync.js').then(m => m.syncHealth(useStore.getState().S)).catch(() => {}) },
       patchSet: (where, fields, opts = {}) => useStore.getState().update(s => {
         patchSetIn(s, where, fields, stampWorkout, { ...opts, recount: w => { w.vol = workoutVolume(w) } })
       }),
+      // A set from the watch for a row the running workout does not have (the exercise taken out
+      // here meanwhile, a routine changed since the watch last heard): the workout gets the row with
+      // the set in it, the exercise built as adding it by hand builds it. Not for an exercise this phone does not know.
+      ensureSet: (where, fields) => {
+        let ok = false
+        useStore.getState().update(s => {
+          ok = ensureWatchSet(s, where, exId => (EXIDX[exId] ? buildSessionEntry(s, exId, pickedExerciseConfig(exId, undefined, s), null, null) : null), fields)
+        })
+        return ok
+      },
+      // A set the watch's set menu added or took out (lib/watch-sync.js addWatchSet, removeWatchSet).
+      edit: fn => { let ok = false; useStore.getState().update(s => { ok = !!fn(s) }); return ok },
+      // "Keep going" on a watch's "Still training?": the phone stops asking too (lib/forgotten-phone.js).
+      stillHere: at => keepGoing(at),
       // Ticks from the watch are the workout screen's to apply: it opens, and drains the queue.
       openWorkout: () => { if (!String(window.location.hash || '').startsWith('#/workout')) navToWorkout() },
     })
     return () => { gone = true; stop?.(); stopRelay?.(); unbind() }
   }, [])
+  // Settings → Workout → Forgotten workouts (lib/forgotten-phone.js): "Still training?" after a
+  // quiet spell, "Looks like you left the gym" from the gym reminder, and the finish nobody answered.
+  useEffect(() => {
+    if (!ready) return
+    return startForgotten({
+      useStore, useUI,
+      finish: opts => finishWorkoutNow(opts),
+      // Discard from the card asks once more, as the workout screen's Discard does.
+      discard: () => confirmSheet({
+        title: t('Discard workout?'), message: t('The sets you logged in this session will be lost.'), confirmText: t('Discard'), danger: true,
+        onConfirm: () => {
+          markDiscarded(useStore.getState().S.active?.id)
+          useStore.getState().update(s => { s.active = null })
+          useUI.getState().stopRest(); useUI.getState().stopWork()
+          nav('/home')
+        },
+      }),
+      openPrompt: openForgottenPrompt(useUI),
+      gymOn: () => readGymConfig().on,
+      // Keep going here counts as the phone used in the workout: the watches' clocks start again too.
+      noteUse: (wid, at) => notePhoneOpen(wid, at),
+      readLeft: readGymLeft,
+      onLeft: onGymLeft,
+      sessionDeadline: setSessionDeadline,
+    })
+  }, [ready])
   // iPhone app on iOS 26+: the phone's own workout session when no Apple Watch app takes the
   // workout, so AirPods that measure the heart rate fill each set's, as the watch does (#818,
   // lib/phone-workout.js). Nothing on the web, on Android or on an older iOS.
@@ -550,14 +687,16 @@ export default function App() {
     const stops = [], gone = { v: false }
     const keep = fn => { if (gone.v) fn(); else stops.push(fn) }
     startWidgetSync({ useStore }).then(keep).catch(() => {})
-    startLiveActivitySync({ useStore, useUI }).then(keep).catch(() => {})
+    // Sets logged from the widget while the app was away (lib/widget-logger.js).
+    startWidgetActions({ useStore }).then(keep).catch(() => {})
+    startLiveActivitySync({ useStore, useUI, useCircuit }).then(keep).catch(() => {})
     return () => { gone.v = true; stops.forEach(fn => fn()) }
   }, [])
   // Phone app: a tap on a widget opens the screen it is about (lib/widget-links.js).
   useEffect(() => {
     if (!MOBILE) return
     let stop = null, gone = false
-    startWidgetLinks({ getS: () => useStore.getState().S, nav, navToWorkout, startFlow, bwSheet, todayIds: todayRoutineIds })
+    startWidgetLinks(widgetLinkDeps())
       .then(fn => { if (gone) fn(); else stop = fn }).catch(() => {})
     return () => { gone = true; stop?.() }
   }, [])

@@ -224,3 +224,16 @@ describe('Settings: support links', () => {
     expect(row('Rate openGym on Google Play')).toBeUndefined()
   })
 })
+
+// #1482 upstream: Report a problem opens openGym's bug form. Fork: this app is not what openGym ships, so there is no such row.
+describe('Settings — Report a problem', () => {
+  it('is not offered', async () => {
+    mocks.MOBILE = true
+    mocks.android = true
+    mocks.channel = 'play'
+    await mount()
+    expect([...host.querySelectorAll('.lrow')].length).toBeGreaterThan(5)
+    expect(host.textContent).not.toContain('Report a problem')
+    expect(host.innerHTML).not.toContain('issues/new')
+  })
+})

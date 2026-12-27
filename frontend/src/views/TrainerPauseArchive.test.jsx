@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // Pause and archive of a client (TG14): the cabinet, the client's settings screens, and "my trainer" on the client's side.
 import React, { act } from 'react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRoot } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 
@@ -56,6 +56,9 @@ const route = table => (path, init) => {
 const calls = (method, prefix) => mocks.api.mock.calls.filter(([p, i]) => (i?.method || 'GET') === method && p.startsWith(prefix))
 const G = { history: true, measures: true, stats: true }
 const ME = (over = {}) => ({ consentVersion: 1, trainer: { enabled: true, limit: 5, clients: 3, archived: 1, invites: [], ...over }, asClient: null })
+// The clock stands inside the pause below (it ends on 15 November 2026): without this the test expires with that date.
+vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-05T12:00:00') })
+afterAll(() => { vi.useRealTimers() })
 const dayIso = isoWeekday()
 const CLIENTS = (over = {}) => ({ limit: 5, clients: [
   { linkId: 'link-aaaa-1', name: 'Вася', since: '2026-10-01T00:00:00Z', grants: G, workouts: 3, lastWorkout: '2026-10-20', schedule: { days: [dayIso], time: '10:00', remind: true }, pause: null },

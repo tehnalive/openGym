@@ -5,7 +5,7 @@ import {
   peekPendingShare, clearPendingShare, takePendingShare,
 } from './plan-link.js'
 import { normalizeGrants, canConsent, grantsText, clientView, workoutRows, muscleRows, daysSince, ago, errorText, pctColor, seenText, rowCompliance, attentionItems, sortByAttention, complianceTiles } from './trainer.js'
-import { EXDB } from './exercises.js'
+import { EXDB } from './exercises.ts'
 
 const TOKEN = 't_' + 'A1b2C3d4E5f6G7h8I9j0K_'   // 22 characters after the prefix
 const exId = EXDB.find(e => e.bp !== 'cardio' && e.tg).id

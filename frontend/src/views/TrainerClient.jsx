@@ -5,9 +5,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { useUI } from '../store/useUI.js'
 import { trainerApi, errorText, SECTIONS, clientView, workoutRows, muscleRows, RANGES } from '../lib/trainer.js'
-import { EXIDX } from '../lib/exercises.js'
+import { EXIDX } from '../lib/exercises.ts'
 import { exerciseNameFor } from '../lib/i18n.js'
-import { fmtDate, fmtNum } from '../lib/format.js'
+import { fmtDate, fmtNum } from '../lib/format.ts'
 import { weighInAt } from '../lib/bodyweight.js'
 import { enabledMeasurementFields, latestMeasurement, measurementSeries, measurementUnit, toMeasurementDisplay } from '../lib/measurements.js'
 import { t } from '../lib/i18n.js'
@@ -67,7 +67,7 @@ export function Measures({ view }) {
     {pts.length > 0 && <div className="card" style={{ marginBottom: 12 }}>
       <div className="row between" style={{ marginBottom: 6 }}><span className="tt">Вес</span>
         <span className="dim small">{fmtNum(pts[pts.length - 1].y)} {view.unit} · {fmtDate(pts[pts.length - 1].d, true)}</span></div>
-      <LineChart points={pts.slice(-60)} unit={view.unit} />
+      <LineChart points={pts.slice(-60)} unit={view.unit} ariaLabel={t('Body weight')} />
     </div>}
     {rows.length > 0 && <div className="list">{rows.map(({ f, hit }) => {
       const series = measurementSeries(view, f.key)

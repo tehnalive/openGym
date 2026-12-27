@@ -2,7 +2,7 @@
 
 - Original repository: https://github.com/DuarteSantos8/openGym (`upstream` remote).
 - Personal fork: https://github.com/tehnalive/openGym (`origin` remote).
-- Baseline: `e348fc17c42c7e9a211c5972e573ad3698190ee2`, retrieved 2026-10-20.
+- Baseline: openGym `v1.4.7` (merged 2026-12-27; the fork began from `e348fc17c`, 2026-10-20).
 - Telegram implementation branch: `telegram-mini-app`, based on upstream `main`.
 
 The repository root contains the openGym source. Telegram changes add server-side initData validation, profile/session exchange, a gated Mini App login flow, bot launcher and Docker/Caddy configuration. This is an independent adaptation, not an official openGym release.

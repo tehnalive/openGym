@@ -33,4 +33,14 @@ describe('the last tab', () => {
     act(() => { tab.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
     expect(host.querySelector('[data-testid=where]').textContent).toBe('/trainer')
   })
+
+  it('is the only one lit in the cabinet, also on the page of one client', () => {
+    // Upstream's trainer screen sits under Home and lights that tab; the fork's cabinet has a tab of its own.
+    useStore.setState({ user: { id: 'u1', name: 'Ирина', trainer: true } })
+    for (const at of ['/trainer', '/trainer/abc12345', '/trainer/templates']) {
+      act(() => root.render(<MemoryRouter key={at} initialEntries={[at]}><TabBar onStart={() => {}} /></MemoryRouter>))
+      const lit = [...host.querySelectorAll('#tabbar button.on')].map(b => b.textContent.trim())
+      expect(lit, at).toEqual(['Кабинет'])
+    }
+  })
 })

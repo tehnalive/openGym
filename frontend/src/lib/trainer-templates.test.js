@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it } from 'vitest'
-import { EXDB } from './exercises.js'
+import { EXDB } from './exercises.ts'
 import {
   compositionLine, routinesCount, templateBody, assignSummary, allFailed, routineChoices,
   offerBundle, offerAlreadyAdded, rememberOfferAdded, addOfferToState, exerciseLine, templateExerciseName,

@@ -54,7 +54,7 @@ services:
       context: .
       dockerfile: web/Dockerfile
       args:
-        APP_BUILD: telegram-20261022-zhimolost
+        APP_BUILD: telegram-20261227-zhimolost
     restart: unless-stopped
     depends_on:
       - api
@@ -78,6 +78,12 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_MINI_APP_URL: ${TELEGRAM_MINI_APP_URL:-}
       TELEGRAM_ALLOWED_IDS:
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('https://api.telegram.org/bot'+process.env.TELEGRAM_BOT_TOKEN+'/getMe',{signal:AbortSignal.timeout(8000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
 
   cloudflared:
     profiles: [cloudflare]
@@ -85,7 +91,13 @@ services:
     restart: unless-stopped
     depends_on:
       - web
-    command: ["tunnel", "run", "--token-file", "/run/secrets/cloudflare-tunnel-token"]
+    command: ["tunnel", "--metrics", "127.0.0.1:2000", "run", "--token-file", "/run/secrets/cloudflare-tunnel-token"]
+    healthcheck:
+      test: ["CMD", "cloudflared", "tunnel", "--metrics", "127.0.0.1:2000", "ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
     volumes:
       - ./.secrets/cloudflare-tunnel-token:/run/secrets/cloudflare-tunnel-token:ro
 

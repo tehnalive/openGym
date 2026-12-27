@@ -1,8 +1,8 @@
 // Trainer mode, managed clients (TG14): the pure part of keeping the diary of someone without Telegram.
 // A form draft becomes an operation the server applies (api/trainer-managed.js applyOps); nothing here
 // touches the store or storage. Text is Russian only, like the other trainer screens.
-import { buildLoggedWorkout, appendLoggedWorkout } from './log-workout.js'
-import { isHold } from './exercises.js'
+import { buildLoggedWorkout, appendLoggedWorkout } from './log-workout.ts'
+import { isHold } from './exercises.ts'
 import { MEASUREMENT_FIELDS } from './measurements.js'
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/

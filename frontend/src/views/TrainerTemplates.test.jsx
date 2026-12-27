@@ -12,7 +12,7 @@ vi.mock('../lib/managed-mode.js', async importOriginal => ({ ...(await importOri
 
 import { DEF, useStore } from '../store/useStore.js'
 import { useUI } from '../store/useUI.js'
-import { EXDB } from '../lib/exercises.js'
+import { EXDB } from '../lib/exercises.ts'
 import TrainerTemplates from './TrainerTemplates.jsx'
 import TrainerManaged from './TrainerManaged.jsx'
 import TrainerHome from './TrainerHome.jsx'

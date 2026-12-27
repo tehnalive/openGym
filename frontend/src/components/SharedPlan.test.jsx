@@ -11,7 +11,7 @@ import { useStore } from '../store/useStore.js'
 import { useUI } from '../store/useUI.js'
 import SharedPlanGate, { sharePlanSheet } from './SharedPlan.jsx'
 import { capturePendingShare, clearPendingShare } from '../lib/plan-link.js'
-import { EXDB } from '../lib/exercises.js'
+import { EXDB } from '../lib/exercises.ts'
 
 const exId = EXDB.find(e => e.bp !== 'cardio').id
 const clone = v => JSON.parse(JSON.stringify(v))

@@ -1,5 +1,5 @@
 import { afterEach, expect, it } from 'vitest'
-import { t, _setLangState } from './i18n-core.js'
+import { t, _setLangState } from './i18n-core.ts'
 import ru from '../locales/ru.js'
 afterEach(() => _setLangState('en', {}, null, null))
 

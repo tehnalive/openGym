@@ -177,8 +177,24 @@ test('the three hot-path state reads all go through readStateCached', () => {
   // thing, uncached.
   // (readStateStrict: a file that cannot be read is a 503, not an empty profile.)
   assert.match(handler('GET /api/data'), /readStateStrict\(user\.id\)/);
-  // PUT hands the write to commitState (shared with the trainer's writes to a managed client), which reads uncached.
-  assert.match(handler('PUT /api/data'), /commitState\(user, body\)/);
-  const commit = src.slice(src.indexOf('function commitState('), src.indexOf('\nconst routes = {'));
+  // PUT hands the write to commitBody (shared with the trainer's writes to a managed client), which reads uncached.
+  assert.match(handler('PUT /api/data'), /commitBody\(user, body\)/);
+  const at = src.indexOf('function commitBody(');
+  const commit = src.slice(at, src.indexOf('\n}\n', at));
   assert.match(commit, /readStateStrict\(user\.id\)/);
+});
+
+test('writeStateAs, commitState and removeAccount evict both stateCache and stateSummaries', () => {
+  const src = fs.readFileSync(path.join(API, 'server.js'), 'utf8');
+  const fnBody = sig => {
+    const at = src.indexOf(sig);
+    assert.notEqual(at, -1, `${sig} missing`);
+    const end = src.indexOf('\n}\n', at);
+    return src.slice(at, end === -1 ? undefined : end);
+  };
+  for (const sig of ['function writeStateAs(', 'function commitState(', 'function removeAccount(']) {
+    const body = fnBody(sig);
+    assert.match(body, /stateCache\.delete\(/, `${sig} should evict stateCache`);
+    assert.match(body, /stateSummaries\.delete\(/, `${sig} should evict stateSummaries`);
+  }
 });

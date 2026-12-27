@@ -110,7 +110,7 @@ describe('brand', () => {
   it('manifest, service worker and server use the product name', () => {
     expect(JSON.parse(read('frontend/public/manifest.json')).name).toBe('Жимолость')
     expect(read('frontend/public/sw.js')).toContain("data.title || 'Жимолость'")
-    expect(read('frontend/src/lib/i18n-core.js')).toContain('brandText')
+    expect(read('frontend/src/lib/i18n-core.ts')).toContain('brandText')
     expect(read('api/server.js')).toContain("process.env.RP_NAME || 'Жимолость'")
   })
 })

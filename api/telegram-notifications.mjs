@@ -15,6 +15,21 @@ export const MUSCLE_NAMES = Object.freeze({
   },
 });
 
+// openGym 1.4.5 split the shoulder into three heads and the lats from the upper back (frontend/src/lib/muscles.ts).
+// The bot keeps speaking of, and drawing (card-assets/body-male.json), the whole group: a set counts once for it, by
+// the part it loads most. Without this the shoulders and the lats drop out of the message and stay grey on the card.
+const GROUP_OF = Object.freeze({ 'front-delts': 'deltoids', 'side-delts': 'deltoids', 'rear-delts': 'deltoids', lats: 'upper-back' });
+export function muscleGroupWeights(weights) {
+  const out = {};
+  for (const [muscle, weight] of Object.entries(isObject(weights) ? weights : {})) {
+    const n = Number(weight);
+    if (!(n > 0) || !Number.isFinite(n)) continue;
+    const group = Object.hasOwn(GROUP_OF, muscle) ? GROUP_OF[muscle] : muscle;
+    out[group] = Math.max(out[group] || 0, n);
+  }
+  return out;
+}
+
 const isObject = value => !!value && typeof value === 'object' && !Array.isArray(value);
 const isWarmup = set => set?.warmup === true || set?.phase === 'warmup';
 const isSideSet = set => isObject(set?.sides) && isObject(set.sides.L) && isObject(set.sides.R);
@@ -76,17 +91,14 @@ export function statsForWorkout(workout) {
   for (const entry of entries) {
     const rows = Array.isArray(entry.sets) ? entry.sets : [];
     const before = sets;
-    const weights = entry.muscleSnapshot?.muscleWeights;
+    const weights = Object.entries(muscleGroupWeights(entry.muscleSnapshot?.muscleWeights));
     for (const set of rows) {
       if (!isObject(set) || isWarmup(set)) continue;
       const units = completedUnits(set);
       if (!units) continue;
       sets += units;
       volume += setVolume(set);
-      if (isObject(weights)) for (const [muscle, weight] of Object.entries(weights)) {
-        const n = Number(weight);
-        if (n > 0 && Number.isFinite(n)) muscles[muscle] = (muscles[muscle] || 0) + units * n;
-      }
+      for (const [muscle, weight] of weights) muscles[muscle] = (muscles[muscle] || 0) + units * weight;
     }
     if (sets > before) exercises += 1;
   }

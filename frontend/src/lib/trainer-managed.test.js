@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { workoutOp, weightOp, measureOp, newDraft, exportFile, todayIso, MEASURE_FIELDS } from './trainer-managed.js'
-import { EXDB } from './exercises.js'
+import { EXDB } from './exercises.ts'
 
 const bench = EXDB.find(e => e.bp !== 'cardio' && e.tg && !e.hd).id
 const hold = EXDB.find(e => e.hd && e.bp !== 'cardio')?.id

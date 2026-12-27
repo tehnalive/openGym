@@ -163,10 +163,13 @@ const LABELS = {
 const COLORS = { bg: '#000000', panel: '#1c1c1e', low: '#0e0e10', line: '#353538', white: '#ffffff', muted: '#98989f', dim: '#55555b' };
 
 // The accent the person picked in the app (state.accent: a preset, or 'custom' with state.accentCustom),
-// so a purple interface gets a purple card. The presets are a copy of ACCENTS in frontend/src/lib/format.js
+// so a purple interface gets a purple card. The presets are a copy of ACCENTS in frontend/src/lib/format.ts
 // (the API image cannot import the frontend); api/test/telegram-card-accent.test.js keeps the two equal.
-export const ACCENTS = { lime: '#30d158', sky: '#0a84ff', orange: '#ff9f0a', violet: '#bf5af2', pink: '#ff375f', red: '#ff453a', teal: '#40c8e0', gold: '#ffd60a' };
+export const ACCENTS = { brand: '#a3e635', lime: '#30d158', sky: '#0a84ff', orange: '#ff9f0a', violet: '#bf5af2', pink: '#ff375f', red: '#ff453a', teal: '#40c8e0', gold: '#ffd60a' };
 const DEFAULT_ACCENT = ACCENTS.lime;
+// What the app draws on each preset (ACCENT_INK in format.ts): black or white by brightness, except on the brand's own
+// green, where it is the logo's near-black. The same test compares these too.
+const BRAND_INK = '#0c0e12';
 const HEX = /^#[0-9a-f]{6}$/i;
 const rgb = hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
 const toHex = parts => `#${parts.map(v => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, '0')).join('')}`;
@@ -193,7 +196,7 @@ export function cardPalette(accent) {
   return {
     accent: a,
     soft: mix('#000000', a, 0.2),
-    ink: luminance(a) > 0.4 ? '#000000' : '#ffffff',
+    ink: a === ACCENTS.brand ? BRAND_INK : luminance(a) > 0.4 ? '#000000' : '#ffffff',
     shades: ['#2c2c2e', mix('#000000', a, 0.32), mix('#000000', a, 0.55), mix('#000000', a, 0.78), a],
   };
 }

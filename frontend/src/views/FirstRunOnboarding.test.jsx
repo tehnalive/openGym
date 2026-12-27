@@ -3,7 +3,7 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import FirstRunOnboarding, { needsFirstRunOnboarding } from './FirstRunOnboarding.jsx'
-import { todayISO } from '../lib/format.js'
+import { todayISO } from '../lib/format.ts'
 
 const mocks = vi.hoisted(() => ({ S: null }))
 

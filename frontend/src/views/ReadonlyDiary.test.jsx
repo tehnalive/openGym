@@ -19,7 +19,7 @@ vi.mock('../lib/managed-mode.js', async importOriginal => ({
 import { useStore } from '../store/useStore.js'
 import TabBar from '../components/TabBar.jsx'
 import { ReadonlyHome, ReadonlyHistory, ReadonlyMeasures, ReadonlyStats } from './ReadonlyDiary.jsx'
-import { EXDB } from '../lib/exercises.js'
+import { EXDB } from '../lib/exercises.ts'
 
 const exId = EXDB.find(e => e.bp !== 'cardio' && e.tg && !e.hd).id
 let host, root

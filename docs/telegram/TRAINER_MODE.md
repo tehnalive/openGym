@@ -778,7 +778,7 @@ API: `api/trainer.js`, `api/server.js`, `api/openapi.yaml`, `api/Dockerfile`, `a
 
 ### 15.6. Проверка и ручная проверка
 
-Тесты: `api/test/trainer-compliance.test.js` (формула: границы окна, сегодня с тренировкой и без, начало связи и пояс, пауза закрытая/открытая/архив, перенос, две тренировки в день, потолок, нет расписания, `attention`), `api/test/trainer-compliance-routes.test.js` (маршруты: без истории `null`, ведомый, чужой тренер и сам подопечный не видят, пауза и архив в числах), `lib/trainer.test.js`, `views/Trainer.test.jsx`, `views/TrainerManaged.test.jsx`, `views/ReadonlyDiary.test.jsx`, `lib/managed-mode.test.js`.
+Тесты: `api/test/trainer-compliance.test.js` (формула: границы окна, сегодня с тренировкой и без, начало связи и пояс, пауза закрытая/открытая/архив, перенос, две тренировки в день, потолок, нет расписания, `attention`), `api/test/trainer-compliance-routes.test.js` (маршруты: без истории `null`, ведомый, чужой тренер и сам подопечный не видят, пауза и архив в числах), `lib/trainer.test.js`, `views/TrainerMode.test.jsx`, `views/TrainerManaged.test.jsx`, `views/ReadonlyDiary.test.jsx`, `lib/managed-mode.test.js`.
 
 Вручную (два аккаунта):
 1. Подопечному задать расписание пн/ср/пт, записать за прошлую неделю две тренировки в плановые дни: плитка 7 дней «выполнено 2 из 3» (67%), цвет жёлтый; в списке справа 30-дневный процент.

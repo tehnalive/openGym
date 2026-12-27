@@ -31,9 +31,30 @@ test('TELEGRAM_ONLY refuses the passkey, password and pairing routes before disp
   }
 });
 
+test('TELEGRAM_ONLY keeps the sign-ins and doors of 1.4.5 to 1.4.7 shut', () => {
+  const refused = server.slice(server.indexOf('const TELEGRAM_ONLY_REFUSED'), server.indexOf(']);', server.indexOf('const TELEGRAM_ONLY_REFUSED')));
+  // Every single sign-on route the server has, so one that a later release adds is noticed too (the config is only read).
+  // Unlinking an identity lets nobody in, so that one may stay.
+  const oidc = [...read('../oidc/routes.js').matchAll(/^\s*'((?:GET|POST|PUT|DELETE) \/api\/oidc\/[^']+)':/gm)].map(m => m[1])
+    .filter(r => r !== 'POST /api/oidc/unlink');
+  assert.ok(oidc.length >= 4, 'the single sign-on routes were not found: ' + oidc.join(', '));
+  for (const r of oidc) assert.ok(refused.includes(`'${r}'`), `${r} is not refused`);
+  assert.match(server, /const API_TOKENS = !TELEGRAM_ONLY && /);
+  // Upstream's own trainers module (TRAINERS=on) lives under /api/trainer too: this fork's trainer mode is the one in use.
+  assert.match(server, /const TRAINERS = !TELEGRAM_ONLY && /);
+});
+
 test('state writes check the Telegram identity header and can notify the chat', () => {
   assert.match(server, /function stateIdentityMatches/);
-  assert.match(server, /maybeNotifyNewWorkout\(user, cur, body\.state\)/);
+  // One writer of a state file (upstream's commitState, since 1.4.5), and the chat message is asked for in it.
+  const writer = server.slice(server.indexOf('function commitState('), server.indexOf('\n}\n', server.indexOf('function commitState(')));
+  assert.match(writer, /atomicWrite\(stateFile\(uid\), text\)/);
+  assert.match(writer, /maybeNotifyNewWorkout\(owner, cur, state\)/);
+  // The workout marks are settled before anything is stamped or stored.
+  assert.ok(writer.indexOf('applyCoachMarks(cur, state,') > 0 && writer.indexOf('applyCoachMarks(cur, state,') < writer.indexOf('stampPut('));
+  // PUT /api/data checks whose document it is before it writes.
+  const put = server.slice(server.indexOf("'PUT /api/data'"), server.indexOf('\n  },\n', server.indexOf("'PUT /api/data'")));
+  assert.ok(put.indexOf('stateIdentityMatches(') > 0 && put.indexOf('stateIdentityMatches(') < put.indexOf('commitBody(user, body)'));
 });
 
 for (const route of ['GET /api/trainer/me', 'PUT /api/trainer/me', 'POST /api/trainer/invites', 'GET /api/trainer/invites', 'DELETE /api/trainer/invites/{id}',
@@ -64,19 +85,22 @@ test('trainer mode is read only: no trainer route writes a client document', () 
   const mEnd = server.indexOf("'DELETE /api/trainer/links/{id}'");
   assert.ok(mStart > start && mEnd > mStart);
   const code = server.slice(start, mStart) + server.slice(mEnd, end);
-  assert.ok(!/stateFile|atomicWrite|writeState|stateCache|commitState/.test(code), 'a trainer route touches a state file');
+  assert.ok(!/stateFile|atomicWrite|writeState|stateCache|commitState|commitBody/.test(code), 'a trainer route touches a state file');
   // The client routes are reads only (the list, the trimmed data, and the same as the app's document); nothing else, and no PUT,
   // addresses /api/trainer/clients: a Telegram client's document cannot be written by a trainer.
   const clientKeys = [...code.matchAll(/^\s*'(GET|POST|PUT|DELETE) (\/api\/trainer\/clients[^']*)':/gm)].map(m => `${m[1]} ${m[2]}`);
   assert.deepEqual(clientKeys.sort(), ['GET /api/trainer/clients', 'GET /api/trainer/clients/{id}/data', 'GET /api/trainer/clients/{id}/doc', 'GET /api/trainer/clients/{id}/doc/rev']);
 });
 
-test('the only client document a trainer writes is a managed one, through commitState, after managedTarget', () => {
+test('the only client document a trainer writes is a managed one, through commitBody, after managedTarget', () => {
   const start = server.indexOf("'POST /api/trainer/managed'");
   const end = server.indexOf("'DELETE /api/trainer/links/{id}'");
   const code = server.slice(start, end);
-  assert.ok(!/atomicWrite|writeState|stateCache/.test(code), 'managed routes write by hand');
-  for (const m of code.matchAll(/commitState\(([^,]+),/g)) assert.ok(/^(t\.client|client)$/.test(m[1].trim()), 'commitState on ' + m[1]);
+  // commitBody checks the revision and then calls commitState; a route that called commitState itself would skip the check.
+  assert.ok(!/atomicWrite|writeState|stateCache|commitState/.test(code), 'managed routes write by hand');
+  const writes = [...code.matchAll(/commitBody\(([^,]+),/g)];
+  assert.equal(writes.length, 3, 'the managed routes that write: create, ops, data');
+  for (const m of writes) assert.ok(/^(t\.client|client)$/.test(m[1].trim()), 'commitBody on ' + m[1]);
   // Every managed route except the one that creates the profile first resolves the owner's own managed link.
   // The diary routes open an ACTIVE client only: managedTarget(req, res, user) with no list of statuses. Only the export and
   // the delete may name statuses (an archived client's diary can still be saved and erased), and exactly these two.
@@ -104,7 +128,7 @@ test('pause and archive routes change the link only: no state file, and only the
     const at = server.indexOf(key);
     assert.ok(at > 0, key);
     const body = server.slice(at, server.indexOf('\n  },\n', at));
-    assert.ok(!/stateFile|atomicWrite|writeState|stateCache|commitState|readStateStrict/.test(body), key + ' touches a state file');
+    assert.ok(!/stateFile|atomicWrite|writeState|stateCache|commitState|commitBody|readStateStrict/.test(body), key + ' touches a state file');
     assert.ok(/l\.coachUid === user\.id/.test(body), key + ' does not pin the link to its trainer');
     assert.ok(body.includes(`l.status === '${status}'`), key + ` must find the link with status '${status}'`);
     assert.ok(!body.includes(`l.status === '${status === 'active' ? 'archived' : 'active'}'`), key + ' names the other status in its lookup');
@@ -116,31 +140,31 @@ test('pause and archive routes change the link only: no state file, and only the
   assert.match(dataBody, /l\.status === 'active'/);
   assert.ok(!/archived/.test(dataBody), 'an archived client\'s data must not open');
   // The access to a Telegram client stays active-only: an archived link reads as not there.
-  const target = server.slice(server.indexOf('function telegramClientTarget'), server.indexOf('function commitState'));
+  const target = server.slice(server.indexOf('function telegramClientTarget'), server.indexOf('function commitBody('));
   assert.match(target, /l\.status === 'active'/);
   assert.ok(!/archived/.test(target), 'an archived link must not open a client');
 });
 
-test('templates and offers (section 17): a client document is written only for a managed client, through commitState after managedClientOf; offers never write one', () => {
+test('templates and offers (section 17): a client document is written only for a managed client, through commitBody after managedClientOf; offers never write one', () => {
   const at = server.indexOf('function deliverToLink(');
   const fn = server.slice(at, server.indexOf('function linkIdsOf(', at));
   assert.ok(at > 0 && fn.length > 100);
   assert.match(fn, /managedClientOf\(user, linkId\)/);
-  const calls = [...fn.matchAll(/commitState\(([^,]+),/g)];
+  const calls = [...fn.matchAll(/commit(?:Body|State)\(([^,]+),/g)];
   assert.equal(calls.length, 1);
   assert.equal(calls[0][1].trim(), 't.client');
-  assert.ok(fn.indexOf('managedClientOf(') < fn.indexOf('commitState('), 'the managed client is resolved before the write');
+  assert.ok(fn.indexOf('managedClientOf(') < fn.indexOf('commitBody('), 'the managed client is resolved before the write');
   // The write sits inside the managed branch; what follows it (a Telegram client) puts an offer on the link and touches no document.
   const managedBranch = fn.indexOf('if (link.managed)');
   const telegramPart = fn.slice(fn.indexOf('buildOffer('));
-  assert.ok(managedBranch > 0 && managedBranch < fn.indexOf('commitState('));
-  assert.ok(!/stateFile|atomicWrite|writeState|stateCache|commitState|readStateStrict/.test(telegramPart), 'a Telegram clients document is not touched');
+  assert.ok(managedBranch > 0 && managedBranch < fn.indexOf('commitBody('));
+  assert.ok(!/stateFile|atomicWrite|writeState|stateCache|commitState|commitBody|readStateStrict/.test(telegramPart), 'a Telegram clients document is not touched');
   assert.match(telegramPart, /link\.offers = /);
   // The accept and decline routes only take an offer off the link.
   const oStart = server.indexOf("'GET /api/trainer/offers/{id}'");
   const oEnd = server.indexOf("'GET /api/trainer/clients'");
   assert.ok(oStart > 0 && oEnd > oStart);
-  assert.ok(!/stateFile|atomicWrite|writeState|stateCache|commitState|readStateStrict/.test(server.slice(oStart, oEnd)), 'an offer route touches a state file');
+  assert.ok(!/stateFile|atomicWrite|writeState|stateCache|commitState|commitBody|readStateStrict/.test(server.slice(oStart, oEnd)), 'an offer route touches a state file');
   // The routes that read a client's routines resolve a managed client first (a Telegram client's routines are never read).
   const rStart = server.indexOf("'POST /api/trainer/templates/from-client/{id}'");
   assert.ok(/managedClientOf\(user, req\.trainerId\)/.test(server.slice(rStart, rStart + 400)), 'from-client does not resolve a managed client');

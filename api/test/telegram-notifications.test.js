@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  notificationLang, ruPlural, telegramLangCode, workoutNotificationText, weeklySummaryText, statsForWorkout,
+  muscleGroupWeights, notificationLang, ruPlural, telegramLangCode, workoutNotificationText, weeklySummaryText, statsForWorkout,
 } from '../telegram-notifications.mjs';
 
 const workout = {
@@ -22,6 +22,29 @@ test('stats count exercises with completed sets', () => {
   const stats = statsForWorkout(workout);
   assert.equal(stats.sets, 3);
   assert.equal(stats.exercises, 2);
+});
+
+// openGym 1.4.5 split the shoulders into three heads and the lats off the upper back (a snapshot with mv 2).
+// The bot has one word for each, so the parts are read back as the group they belong to.
+test('the split shoulder and back muscles of 1.4.5 are counted as the groups the bot has words for', () => {
+  assert.deepEqual(muscleGroupWeights({ 'front-delts': 0.5, 'side-delts': 1, 'rear-delts': 0.3, lats: 1, 'upper-back': 0.5, biceps: 0.4 }),
+    { deltoids: 1, 'upper-back': 1, biceps: 0.4 });
+  // A snapshot from before keeps its numbers.
+  assert.deepEqual(muscleGroupWeights({ chest: 1, triceps: 0.5, deltoids: 0.4 }), { chest: 1, triceps: 0.5, deltoids: 0.4 });
+  assert.deepEqual(muscleGroupWeights({ chest: 0, triceps: -1, biceps: 'x', abs: Infinity }), {});
+  for (const none of [null, undefined, [], 'chest', 3]) assert.deepEqual(muscleGroupWeights(none), {});
+});
+
+test('a press that works two shoulder heads is one set for the shoulders, not two', () => {
+  const press = { muscleSnapshot: { mv: 2, muscleWeights: { 'front-delts': 1, 'side-delts': 0.5, triceps: 0.5 } }, sets: [{ done: true, w: 40, r: 8 }, { done: true, w: 40, r: 8 }] };
+  assert.deepEqual(statsForWorkout({ entries: [press] }).muscles, { deltoids: 2, triceps: 1 });
+  const row = { muscleSnapshot: { mv: 2, muscleWeights: { lats: 1, 'upper-back': 0.6, biceps: 0.4 } }, sets: [{ done: true, w: 60, r: 8 }] };
+  const text = workoutNotificationText({ name: 'Верх', entries: [press, row] }, { unit: 'kg' }, 'ru');
+  assert.match(text, /Группы мышц: плечи, (трицепс, верх спины|верх спины, трицепс)/);
+  // A week with workouts from before and after the split adds up under the same words.
+  const before = { entries: [{ muscleSnapshot: { muscleWeights: { deltoids: 1 } }, sets: [{ done: true, w: 20, r: 12 }] }] };
+  const week = weeklySummaryText([before, { entries: [press] }], { unit: 'kg' }, { from: '2026-12-14', to: '2026-12-20' }, 'ru');
+  assert.equal((week.match(/плечи/g) || []).length, 1);
 });
 
 test('notificationLang: picked language > Telegram language > Russian', () => {

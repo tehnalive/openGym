@@ -51,9 +51,9 @@ test('the palette: shades climb from grey to the accent, the logo ink contrasts 
 });
 
 test('the presets are the app\'s presets (a copy on purpose: the API image cannot import the frontend)', () => {
-  const source = fs.readFileSync(fileURLToPath(new URL('../../frontend/src/lib/format.js', import.meta.url)), 'utf8');
+  const source = fs.readFileSync(fileURLToPath(new URL('../../frontend/src/lib/format.ts', import.meta.url)), 'utf8');
   const body = /export const ACCENTS = \{([^}]*)\}/.exec(source)?.[1];
-  assert.ok(body, 'ACCENTS not found in frontend/src/lib/format.js');
+  assert.ok(body, 'ACCENTS not found in frontend/src/lib/format.ts');
   const app = Object.fromEntries([...body.matchAll(/(\w+):\s*'(#[0-9a-f]{6})'/gi)].map(m => [m[1], m[2].toLowerCase()]));
   assert.deepEqual(ACCENTS, app);
   // ...and the ink on each preset is the one the app draws on it (ACCENT_INK).

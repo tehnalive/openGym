@@ -11,7 +11,7 @@ vi.mock('../lib/nav.js', () => ({ nav: mocks.nav, setNav: vi.fn() }))
 
 import { DEF, useStore } from '../store/useStore.js'
 import { useUI } from '../store/useUI.js'
-import { EXDB } from '../lib/exercises.js'
+import { EXDB } from '../lib/exercises.ts'
 import TrainerOfferGate, { acceptOffer, declineOffer, TrainerOffer } from './TrainerOffer.jsx'
 
 const strength = EXDB.filter(e => e.bp !== 'cardio' && e.tg && !e.hd)

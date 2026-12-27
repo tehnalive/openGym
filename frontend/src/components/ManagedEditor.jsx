@@ -4,7 +4,7 @@
 import { useMemo, useState } from 'react'
 import { TextField, TextArea, Button } from './ui.jsx'
 import Icon from './Icon.jsx'
-import { allExercises, searchExercises, EXIDX } from '../lib/exercises.js'
+import { allExercises, searchExercises, EXIDX } from '../lib/exercises.ts'
 import { exerciseNameFor } from '../lib/i18n.js'
 import { newDraft, newSet, workoutOp, weightOp, measureOp, MEASURE_FIELDS, todayIso } from '../lib/trainer-managed.js'
 import { t } from '../lib/i18n.js'

@@ -2,8 +2,8 @@
 // Pure helpers for the screens (views/TrainerTemplates.jsx, components/TrainerOffer.jsx, the routines block of
 // views/ManagedSettings.jsx). Text is Russian only, like the other trainer screens.
 import { buildPlanBundle, parsePlan, mergePlan } from './plan-share.js'
-import { EXIDX } from './exercises.js'
-import { exerciseNameFor } from './i18n-core.js'
+import { EXIDX } from './exercises.ts'
+import { exerciseNameFor } from './i18n-core.ts'
 import { plural } from './plan-link.js'
 
 /** A key for one opened sheet: the same key sent again is answered, not done again (api/trainer-templates.js `seenResult`). */

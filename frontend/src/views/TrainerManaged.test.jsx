@@ -14,7 +14,7 @@ import { useUI } from '../store/useUI.js'
 import TrainerHome from './TrainerHome.jsx'
 import TrainerManaged from './TrainerManaged.jsx'
 import TrainerClient from './TrainerClient.jsx'
-import { EXDB } from '../lib/exercises.js'
+import { EXDB } from '../lib/exercises.ts'
 
 const exId = EXDB.find(e => e.bp !== 'cardio' && e.tg && !e.hd).id
 const today = new Date(); const TODAY = today.getFullYear() + '-' + String(today.getMonth() + 1).padStart(2, '0') + '-' + String(today.getDate()).padStart(2, '0')
