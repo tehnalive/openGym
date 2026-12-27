@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -40,7 +41,9 @@ export function loadConfig(env = process.env) {
       || !Number.isSafeInteger(Number(part)))) throw new BotError('CONFIG_IDS');
     allowedIds = new Set(parts.map(Number));
   }
-  return { token, miniAppUrl: url.href, allowedIds };
+  // Where the buttons under the bot's messages are passed on to (the api of this instance).
+  const apiUrl = (env.API_URL || 'http://api:3000').replace(/\/+$/, '');
+  return { token, miniAppUrl: url.href, allowedIds, apiUrl };
 }
 
 /** Never propagate fetch errors, Telegram descriptions, response bodies, or URLs. */
@@ -90,6 +93,60 @@ export function launchMessage(update, config) {
   };
 }
 
+/** A press of a button under a lesson message: from the private chat of an admitted account, or null. */
+export function buttonPress(update, config) {
+  const press = update?.callback_query;
+  const chat = press?.message?.chat;
+  if (!press || typeof press.id !== 'string' || chat?.type !== 'private' || press.from?.is_bot
+    || !Number.isSafeInteger(press.from?.id) || press.from.id <= 0 || chat.id !== press.from.id
+    || !Number.isSafeInteger(press.message.message_id)
+    || typeof press.data !== 'string' || !press.data.startsWith('v:') || Buffer.byteLength(press.data) > 64) return null;
+  if (config.allowedIds && !config.allowedIds.has(press.from.id)) return null;
+  return { id: press.id, from: String(press.from.id), data: press.data, chat_id: chat.id, message_id: press.message.message_id };
+}
+
+/** The body the api takes for a press; its signature is what says the bot, and nobody else, saw it. */
+export function signedPress(token, { from, data }, at = Date.now()) {
+  const key = createHmac('sha256', 'zhimolost-bot-callback').update(token).digest();
+  return { at, from, data, sig: createHmac('sha256', key).update(`${at}.${from}.${data}`).digest('hex') };
+}
+
+async function askApi(config, press, { fetchImpl, signal }) {
+  try {
+    const response = await fetchImpl(`${config.apiUrl}/api/telegram/callback`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(signedPress(config.token, press)),
+      signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(10_000)]),
+    });
+    if (!response.ok) return null;
+    const answer = await response.json();
+    return answer && typeof answer === 'object' ? answer : null;
+  } catch { return null; }
+}
+
+// Nothing here is retried: the api has already done what the button says. Each call to Telegram stands on its own, so an
+// answer that came too late for the spinner still changes the message.
+async function handlePress(config, press, { call, fetchImpl, signal, logger }) {
+  const attempt = async (method, body) => {
+    try { await call(method, body); } catch (error) {
+      if (signal?.aborted || error.code === 'UNAUTHORIZED' || error.code === 'CONFLICT') throw error;
+      logger.warn('A Telegram button could not be answered.');
+    }
+  };
+  const answer = await askApi(config, press, { fetchImpl, signal });
+  if (!answer) {
+    logger.warn('A Telegram button was not accepted by the api.');
+    await attempt('answerCallbackQuery', { callback_query_id: press.id, text: 'Не получилось. Попробуйте ещё раз' });
+    return;
+  }
+  await attempt('answerCallbackQuery', { callback_query_id: press.id, ...(answer.toast ? { text: answer.toast } : {}) });
+  if (answer.text) {
+    await attempt('editMessageText', { chat_id: press.chat_id, message_id: press.message_id, text: answer.text,
+      reply_markup: { inline_keyboard: Array.isArray(answer.keyboard) ? answer.keyboard : [] } });
+  }
+}
+
 /** One process per token. Offset is acknowledged only after handling each update. */
 export async function runBot(config, { fetchImpl = fetch, signal, logger = console,
   sleep = (ms, abortSignal) => delay(ms, undefined, { signal: abortSignal }),
@@ -100,18 +157,27 @@ export async function runBot(config, { fetchImpl = fetch, signal, logger = conso
     const webhook = await call('getWebhookInfo', {});
     if (!webhook || typeof webhook.url !== 'string') throw new BotError('INVALID_RESPONSE');
     if (webhook.url) throw new BotError('WEBHOOK_ACTIVE');
-    logger.info('Telegram launcher started; waiting for private /start or /app commands.');
+    logger.info('Telegram launcher started; waiting for private /start or /app commands and buttons.');
     while (!signal?.aborted) {
       try {
-        const updates = await call('getUpdates', { offset, timeout: 30, allowed_updates: ['message'] });
+        const updates = await call('getUpdates', { offset, timeout: 30, allowed_updates: ['message', 'callback_query'] });
         if (!Array.isArray(updates) || updates.some(update =>
           !Number.isSafeInteger(update?.update_id) || update.update_id < 0
           || update.update_id >= Number.MAX_SAFE_INTEGER)) throw new BotError('INVALID_RESPONSE');
         for (const update of [...updates].sort((a, b) => a.update_id - b.update_id)) {
           if (signal?.aborted) break;
           if (update.update_id < offset) continue;
-          const message = launchMessage(update, config);
-          if (message) await call('sendMessage', message);
+          // One update that cannot be handled (a chat that blocked the bot) is left behind; a passing failure of
+          // Telegram is retried, and a refused token or a second poller still stop the process.
+          try {
+            const press = buttonPress(update, config);
+            if (press) await handlePress(config, press, { call, fetchImpl, signal, logger });
+            const message = launchMessage(update, config);
+            if (message) await call('sendMessage', message);
+          } catch (error) {
+            if (signal?.aborted || error.retryable || error.code === 'UNAUTHORIZED' || error.code === 'CONFLICT') throw error;
+            logger.warn('A Telegram update could not be handled.');
+          }
           offset = update.update_id + 1;
         }
       } catch (error) {

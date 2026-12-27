@@ -11,7 +11,11 @@ import { trainerCabinetRoutes } from './trainer-routes.js';
 import { telegramRoutes } from './telegram-routes.js';
 import { telegramPhotoUrl } from './telegram-auth.mjs';
 import { applyCoachMarks, isManaged } from './trainer-managed.js';
+import { validDay } from './trainer.js';
 import { removeTemplates } from './trainer-templates.js';
+import { visitMessages } from './visit-messages.js';
+import { visitRoutes } from './visit-routes.js';
+import { passView, prune, settleDay } from './visits.js';
 
 // A trainer's client without Telegram is a profile nobody can sign in to: a diary, not a login. server.js asks this
 // where it resolves a session, counts the profiles and plans the Coach's reviews.
@@ -28,7 +32,7 @@ export function routeKey(req, path) {
   const as = (id, tail) => { req.trainerId = id; return req.method + ' /api/trainer/' + tail; };
   const end = req.method === 'DELETE' && /^\/api\/trainer\/(invites|links)\/([^/]+)$/.exec(path);
   if (end) return as(end[2], end[1] + '/{id}');
-  const link = /^\/api\/trainer\/links\/([^/]+)\/(schedule|dates|pause|archive|restore)$/.exec(path);
+  const link = /^\/api\/trainer\/links\/([^/]+)\/(schedule|dates|pause|archive|restore|visits|pass|reminders)$/.exec(path);
   if (link) return as(link[1], 'links/{id}/' + link[2]);
   const client = /^\/api\/trainer\/clients\/([^/]+)\/(data|doc|doc\/rev)$/.exec(path);
   if (client) return as(client[1], 'clients/{id}/' + client[2]);
@@ -74,9 +78,35 @@ export function createFork(d) {
   const messages = telegramMessages(d);
   const parts = { ...d, ...commits(d), ...messages, stateIdentityMatches };
   const service = trainerService(parts);
+  const visits = visitMessages(parts);
+  if (TELEGRAM_LOGIN) setInterval(visits.tick, Math.max(1000, +(process.env.TELEGRAM_WEEKLY_TICK_MS || 60000) || 60000)).unref();
+
+  // A diary was written: the days that gained or lost their workouts are settled on the client's pass (visits.js). The
+  // diary is written often, so nothing is done without an active link with a pass. On an earlier day a client's own diary
+  // can only spend a lesson, never give one back: that is the trainer's. Today's workout is still a slip to take back.
+  function settleVisits(uid, cur, state) {
+    const links = db.trainerLinks.filter(l => l.clientUid === uid && l.status === 'active' && l.pass);
+    if (!links.length) return;
+    const daysOf = doc => new Set((Array.isArray(doc?.workouts) ? doc.workouts : []).map(w => w?.d).filter(validDay));
+    const before = daysOf(cur), after = daysOf(state);
+    const changed = [...before].filter(x => !after.has(x)).concat([...after].filter(x => !before.has(x)));
+    for (const link of links) {
+      const was = JSON.stringify(link), view = passView(link), today = service.trainerToday(db.users.find(u => u.id === link.coachUid) || {});
+      let settled = false;
+      for (const day of changed) if (link.managed || day >= today || (after.has(day) && link.visits?.[day] !== 'auto')) settled = settleDay(link, day, after.has(day)) || settled;
+      if (!settled) continue;
+      prune(link, today);
+      try { d.saveDb(); } catch (error) {
+        for (const k of Object.keys(link)) delete link[k];
+        Object.assign(link, JSON.parse(was));
+        throw error;
+      }
+      visits.tellRunOut(link, view);
+    }
+  }
 
   return {
-    routes: { ...shareRoutes(parts), ...trainerCabinetRoutes({ ...parts, service }), ...telegramRoutes(parts) },
+    routes: { ...shareRoutes(parts), ...trainerCabinetRoutes({ ...parts, service }), ...telegramRoutes(parts), ...visitRoutes({ ...parts, service, visits }) },
     routeKey, refuse,
     // The Telegram sign-in takes from the same budgets as the password ones (THROTTLED in server.js).
     throttled: { 'POST /api/telegram/login': 'telegram' },
@@ -97,10 +127,12 @@ export function createFork(d) {
       applyCoachMarks(cur, state, { coachUid, stamped, report });
       return !ops && !!report.changed;
     },
-    // After it is stored: the report of a finished workout to the chat.
+    // After it is stored: the report of a finished workout to the chat, and the lessons of a pass.
     onStateWrite(uid, cur, state) {
       try { const owner = db.users.find(u => u.id === uid); if (owner) messages.maybeNotifyNewWorkout(owner, cur, state); }
       catch { console.error('telegram workout notification was skipped'); }
+      try { settleVisits(uid, cur, state); }
+      catch { console.error('trainer visits were not settled'); }
     },
     // With an account go the diaries a trainer keeps for clients without Telegram (nobody else could reach them), the
     // shared plans, the invitations and links of either side, and the trainer's templates.

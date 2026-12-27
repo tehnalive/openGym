@@ -17,6 +17,7 @@ import { isManagedMode, isReadonlyMode, managedInfo, shownLang, cameBack } from 
 import ManagedBar, { ManagedEnded } from './trainer/ManagedBar.jsx'
 import TrainerConsentGate from './trainer/TrainerConsent.jsx'
 import TrainerOfferGate from './trainer/TrainerOffer.jsx'
+import TrainerDayGate from './trainer/TrainerDayGate.jsx'
 import FirstRunOnboarding, { needsFirstRunOnboarding } from './FirstRunOnboarding.jsx'
 import SharedPlanGate from './SharedPlan.jsx'
 import { loadTelegram, prepareTelegram } from './telegram.js'
@@ -148,6 +149,7 @@ export function ForkLayer({ fork, blocked, children }) {
       <SharedPlanGate blocked={blocked} />
       <TrainerConsentGate blocked={blocked} />
       <TrainerOfferGate blocked={blocked} />
+      <TrainerDayGate blocked={blocked} />
     </>}
   </>
 }

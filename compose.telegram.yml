@@ -80,6 +80,8 @@ services:
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_MINI_APP_URL: ${TELEGRAM_MINI_APP_URL:-}
       TELEGRAM_ALLOWED_IDS:
+      # The buttons under the bot's messages are passed on here (docs/telegram/TRAINER_MODE.md section 19).
+      API_URL: http://api:3000
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('https://api.telegram.org/bot'+process.env.TELEGRAM_BOT_TOKEN+'/getMe',{signal:AbortSignal.timeout(8000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 60s

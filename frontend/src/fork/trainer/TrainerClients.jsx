@@ -9,6 +9,8 @@ import { loadCabinet, patchClient, useCabinetData } from './cabinet.js'
 import { exportFile, saveFile } from './trainer-managed.js'
 import ClientLifecycle from './TrainerLifecycle.jsx'
 import { usualWeekSheet } from './TrainerSession.jsx'
+import { passSheet } from './PassSheet.jsx'
+import { cap, passLeft } from './visits.js'
 import { templateSheet } from './TrainerGive.jsx'
 import { addClientSheet, untilText } from './TrainerAdd.jsx'
 import { openDiary } from './ManagedBar.jsx'
@@ -42,6 +44,7 @@ export function clientSheet(c) {
         c.managed && { icon: 'play', accent: true, label: running ? 'Продолжить тренировку' : 'Начать тренировку', onClick: () => openClient(c, { start: true }) },
         { icon: 'note', label: 'Открыть дневник', sub: c.managed ? '' : 'Только чтение', onClick: () => openClient(c) },
         { icon: 'calendar', label: 'Расписание', sub: scheduleText(c.schedule) || 'Дни не заданы', onClick: () => usualWeekSheet(c) },
+        c.pass !== undefined && { icon: 'hourglass', label: 'Абонемент', sub: c.pass ? cap(passLeft(c.pass)) : 'Не заведён', onClick: () => passSheet(c) },
         { icon: 'clipboard', label: 'Дать программу', sub: 'Из ваших шаблонов', onClick: () => templateSheet({ client: c }) },
       ] },
       { items: [

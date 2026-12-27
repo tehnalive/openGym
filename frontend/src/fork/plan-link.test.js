@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   shareIdOf, startParamOf, capturePendingShare, peekPendingShare, takePendingShare, clearPendingShare,
-  alreadyAdded, addSharedPlan, rememberAdded, scheduleDays, exercisesWord, routinesWord, telegramShareUrl, sendLink,
+  alreadyAdded, addSharedPlan, rememberAdded, scheduleDays, exercisesWord, routinesWord, telegramShareUrl, sendLink, launchOf,
 } from './plan-link.js'
 import { parsePlan, mergePlan } from '../lib/plan-share.js'
 import { EXDB } from '../lib/exercises.ts'
@@ -107,5 +107,12 @@ describe('texts and sending', () => {
     expect(await sendLink('L', 'T', { sdk: { openTelegramLink() { throw new Error('old client') } }, copy })).toBe('copied')
     expect(await sendLink('L', 'T', { sdk: {}, copy: vi.fn().mockResolvedValue(false) })).toBe('failed')
     expect(await sendLink('L', 'T', { sdk: {}, copy: vi.fn().mockRejectedValue(new Error('no')) })).toBe('failed')
+  })
+})
+
+describe('the link to a day of the calendar', () => {
+  it('takes only a day there is', () => {
+    expect(launchOf('d_20261228')).toEqual({ kind: 'day', date: '2026-12-28' })
+    for (const bad of ['d_20261340', 'd_20260230', 'd_2026128', 'd_202612281', 'D_20261228', 'd_']) expect(launchOf(bad)).toBe(null)
   })
 })

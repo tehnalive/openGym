@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BotError, loadConfig, launchMessage, runBot, telegramCall } from './telegram-bot.mjs';
+import { BotError, loadConfig, launchMessage, runBot, signedPress, telegramCall } from './telegram-bot.mjs';
+import { signedCallback } from '../api/fork/visit-messages.js';
 
 const token = '123456:abcdefghijklmnopqrstuvwxyz_123456';
 const env = { TELEGRAM_BOT_TOKEN: token, TELEGRAM_MINI_APP_URL: 'https://gym.example/app' };
@@ -62,7 +63,7 @@ test('offset advances for handled and ignored updates, deduplicates batch, abort
       if (polls++ === 0) return ok([update(12, 'ignored'), update(10), update(10), update(11, '/app', 17, 'group')]);
       assert.equal(body.offset, 13);
       assert.equal(body.timeout, 30);
-      assert.deepEqual(body.allowed_updates, ['message']);
+      assert.deepEqual(body.allowed_updates, ['message', 'callback_query']);
       controller.abort();
       throw new Error(`aborted ${token}`);
     } });
@@ -177,4 +178,70 @@ test('abort during retry delay stops without another API call', async () => {
     } });
   assert.equal(result.offset, 0);
   assert.deepEqual(methods, ['getWebhookInfo', 'getUpdates']);
+});
+
+const press = (id, more = {}) => ({ update_id: id, callback_query: { id: 'q' + id, data: 'v:abcdefgh1234:20261227:y',
+  from: { id: 17 }, message: { message_id: 5, chat: { id: 17, type: 'private' } }, ...more } });
+
+/** One poll with `updates`, then the stop. `api` answers the callback route, `telegram` any send. */
+async function poll(updates, { api, telegram = () => ok({}), cfg = config } = {}) {
+  const controller = new AbortController();
+  const calls = [];
+  const warnings = [];
+  let polls = 0;
+  const result = await runBot(cfg, { signal: controller.signal, logger: { info() {}, warn: text => warnings.push(text) },
+    sleep: async () => assert.fail('nothing here is retried'), fetchImpl: async (url, options) => {
+      const body = JSON.parse(options.body);
+      if (url === 'http://api:3000/api/telegram/callback') { calls.push({ method: 'api', body }); return api(body); }
+      const method = url.split('/').at(-1);
+      if (method === 'getWebhookInfo') return ok({ url: '' });
+      if (method === 'getUpdates') {
+        if (polls++ === 0) return ok(updates);
+        controller.abort();
+        throw new Error('aborted');
+      }
+      calls.push({ method, body });
+      return telegram(method);
+    } });
+  return { calls, warnings, result };
+}
+const accepted = answer => () => ({ ok: true, status: 200, json: async () => answer });
+
+test('a button is signed for the api, answered and the message rewritten', async () => {
+  const keyboard = [[{ text: 'Исправить', callback_data: 'v:abcdefgh1234:20261227:e' }]];
+  const { calls, result } = await poll([press(1)], { api: accepted({ text: 'готово', keyboard, toast: 'Отмечено' }) });
+  assert.equal(result.offset, 2);
+  assert.deepEqual(calls.map(c => c.method), ['api', 'answerCallbackQuery', 'editMessageText']);
+  assert.equal(signedCallback(token, calls[0].body), true, 'the server takes what the bot signed');
+  assert.equal(signedCallback(token + 'x', calls[0].body), false);
+  assert.deepEqual([calls[0].body.from, calls[0].body.data], ['17', 'v:abcdefgh1234:20261227:y']);
+  assert.deepEqual(calls[1].body, { callback_query_id: 'q1', text: 'Отмечено' });
+  assert.deepEqual(calls[2].body, { chat_id: 17, message_id: 5, text: 'готово', reply_markup: { inline_keyboard: keyboard } });
+  assert.equal(signedCallback(token, signedPress(token, calls[0].body, Date.now() - 61_000)), false, 'an old one');
+});
+
+test('without text the message stays; a button of a stranger or a group is not passed on', async () => {
+  const restricted = loadConfig({ ...env, TELEGRAM_ALLOWED_IDS: '17' });
+  const group = { message: { message_id: 5, chat: { id: -1, type: 'group' } } };
+  const { calls } = await poll([press(1), press(2, { from: { id: 18 }, message: { message_id: 5, chat: { id: 18, type: 'private' } } }),
+    press(3, group), press(4, { data: 'other' }), press(5, { data: 'v:' + 'x'.repeat(63) })], { cfg: restricted, api: accepted({ toast: 'Это занятие уже недоступно' }) });
+  assert.deepEqual(calls.map(c => c.method), ['api', 'answerCallbackQuery']);
+});
+
+test('an api that fails is said so under the finger, and the bot goes on', async () => {
+  for (const api of [() => { throw new Error(token); }, () => ({ ok: false, status: 500, json: async () => ({}) })]) {
+    const { calls, warnings, result } = await poll([press(1), press(2)], { api });
+    assert.equal(result.offset, 3);
+    assert.deepEqual(calls.map(c => c.method), ['api', 'answerCallbackQuery', 'api', 'answerCallbackQuery']);
+    assert.equal(calls[1].body.text, 'Не получилось. Попробуйте ещё раз');
+    assert.ok(warnings.length && !warnings.join().includes(token));
+  }
+});
+
+test('a chat that blocked the bot does not stop it, for a command or a button', async () => {
+  const blocked = () => ({ ok: false, status: 403, json: async () => ({ ok: false, error_code: 403, description: token }) });
+  const { calls, warnings, result } = await poll([update(1), press(2), update(3)], { api: accepted({ text: 'ок' }), telegram: blocked });
+  assert.equal(result.offset, 4);
+  assert.deepEqual(calls.map(c => c.method), ['sendMessage', 'api', 'answerCallbackQuery', 'editMessageText', 'sendMessage']);
+  assert.ok(!warnings.join().includes(token));
 });

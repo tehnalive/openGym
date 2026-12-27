@@ -10,12 +10,12 @@ import { displayName, expectedOn, isTrainer, reminderDecision, reminderText } fr
 export function telegramMessages({ db, saveDb, userNow, readStateCached }) {
   // Telegram messages are a separate, explicit opt-in from web push. All outgoing requests use the
   // server-only bot token; fixed diagnostics deliberately omit Telegram's response and token URL.
-  async function sendTelegramNotification(telegramId, text) {
+  async function sendTelegramNotification(telegramId, text, replyMarkup) {
     if (!TELEGRAM_LOGIN || typeof telegramId !== 'string' || !telegramId) return false;
     try {
       const response = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chat_id: telegramId, text }), signal: AbortSignal.timeout(8000),
+        body: JSON.stringify({ chat_id: telegramId, text, ...(replyMarkup ? { reply_markup: replyMarkup } : {}) }), signal: AbortSignal.timeout(8000),
       });
       const result = await response.json();
       if (!response.ok || result?.ok !== true) throw new Error('Telegram rejected notification');

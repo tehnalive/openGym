@@ -10,6 +10,7 @@ import { setsDone } from '../../lib/history.ts'
 import { t } from '../../lib/i18n.js'
 import { isoOf } from './calendar.js'
 import { plural } from '../plan-link.js'
+import { passLeft, passSignal } from './visits.js'
 
 export const SECTIONS = [
   { key: 'history', label: 'История тренировок', short: 'История' },
@@ -54,6 +55,10 @@ export const trainerApi = {
   setSchedule: (linkId, schedule) => call('/api/trainer/links/' + encodeURIComponent(linkId) + '/schedule', 'PUT', { ...schedule, tz: localTz() }),
   // Single dates: [{ date, time } | { date, off: true } | { date, reset: true }]. A moved session is one of each.
   setDates: (linkId, changes) => call('/api/trainer/links/' + encodeURIComponent(linkId) + '/dates', 'PUT', { changes, tz: localTz() }),
+  // Sessions held, the season ticket and the bot's questions (section 19).
+  mark: (linkId, date, mark) => call('/api/trainer/links/' + encodeURIComponent(linkId) + '/visits', 'PUT', { date, mark, tz: localTz() }),
+  pass: (linkId, body) => call('/api/trainer/links/' + encodeURIComponent(linkId) + '/pass', 'PUT', { ...body, tz: localTz() }),
+  reminders: (linkId, on) => call('/api/trainer/links/' + encodeURIComponent(linkId) + '/reminders', 'PUT', { on, tz: localTz() }),
   endLink: linkId => call('/api/trainer/links/' + encodeURIComponent(linkId), 'DELETE'),
   // Pause and archive of a client: the trainer's time zone goes with them, the days are counted in it.
   pause: (linkId, { until = null, reason = '' } = {}) => call('/api/trainer/links/' + encodeURIComponent(linkId) + '/pause', 'PUT', { until, ...(reason ? { reason } : {}), tz: localTz() }),
@@ -182,15 +187,22 @@ const lastText = n => (n == null ? 'Тренировок ещё нет' : n === 
 export function clientLine(c) {
   const k = c.compliance
   if (c.pause) return { text: pauseText(c.pause) }
+  const pass = passSignal(c.pass)
+  const signal = k?.attention === 'quiet' ? (k.daysSinceLast == null ? lastText(null) : daysText(k.daysSinceLast) + ' без тренировок')
+    : k?.attention === 'drop' ? `За неделю ${k.d7.pct}% плана` : ''
+  if (pass || signal) return { text: [pass, signal].filter(Boolean).join(' · '), warn: true }
   if (!k) return { text: 'Открыто: ' + grantsText(c.grants) }
-  if (k.attention === 'quiet') return { text: k.daysSinceLast == null ? lastText(null) : daysText(k.daysSinceLast) + ' без тренировок', warn: true }
-  if (k.attention === 'drop') return { text: `За неделю ${k.d7.pct}% плана`, warn: true }
   return { text: lastText(k.daysSinceLast) }
 }
 
 /** The figure on the right of the row, over 30 days: how much of the plan was done, or with no days to count from how many
- *  workouts there were. { value, unit, color, label } or null. */
+ *  workouts there were. With a season ticket, what is left of it instead. { value, unit, color, label } or null. */
 export function clientScore(c) {
+  if (c.pass) {
+    const { left, size, ahead } = c.pass
+    const color = c.pause ? '' : left <= 0 ? 'var(--red-ink)' : left === 1 ? 'var(--orange-ink)' : ''
+    return { value: String(Math.abs(left)), unit: left < 0 ? 'в долг' : ahead ? 'всего' : 'из ' + size, color, label: 'Абонемент: ' + passLeft(c.pass) }
+  }
   const k = c.pause ? null : c.compliance
   if (!k) return null
   const pct = k.d30?.pct
@@ -198,12 +210,15 @@ export function clientScore(c) {
   return k.trained30 > 0 ? { value: String(k.trained30), unit: 'за 30 дней', color: '', label: `Тренировок за 30 дней: ${k.trained30}` } : null
 }
 
-/** { attention, rest }: who needs a look (silent the longest first, then the week that fell the lowest), and the others by name. */
+/** { attention, rest }: who needs a look (a ticket used up or on its last session, then silent the longest first, then the week that fell the lowest), and the others by name. */
 export function groupClients(clients) {
-  const signal = c => (c.pause ? null : c.compliance?.attention || null)
+  const ticket = c => (!c.pass || c.pass.left > 1 ? null : c.pass.left === 1 ? 'last' : 'over')
+  const signal = c => (c.pause ? null : ticket(c) || c.compliance?.attention || null)
   const of = (kind, by) => (clients || []).filter(c => signal(c) === kind).sort(by)
   return {
     attention: [
+      ...of('over', (a, b) => a.pass.left - b.pass.left || a.name.localeCompare(b.name, 'ru')),
+      ...of('last', (a, b) => a.name.localeCompare(b.name, 'ru')),
       ...of('quiet', (a, b) => (b.compliance.daysSinceLast ?? Infinity) - (a.compliance.daysSinceLast ?? Infinity) || 0),
       ...of('drop', (a, b) => a.compliance.d7.pct - b.compliance.d7.pct),
     ],

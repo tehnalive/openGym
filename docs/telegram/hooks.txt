@@ -220,6 +220,8 @@ api/test/trainer-compliance.test.js
 api/test/trainer-managed.test.js
 api/test/trainer-pause.test.js
 api/test/trainer-templates.test.js
+api/test/trainer-visits-routes.test.js
+api/test/trainer-visits.test.js
 api/test/trainer.test.js
 compose.telegram.yml
 frontend/public/boot-mascot.webp

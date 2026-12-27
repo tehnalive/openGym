@@ -13,6 +13,7 @@ import Icon from '../../components/Icon.jsx'
 import { confirmSheet } from '../../sheets.jsx'
 import ClientLifecycle from './TrainerLifecycle.jsx'
 import { ComplianceBlock } from './TrainerCompliance.jsx'
+import { PassCard } from './PassSheet.jsx'
 import { scheduleSheet } from './TrainerSchedule.jsx'
 
 const toast = m => useUI.getState().toast(m)
@@ -77,6 +78,7 @@ export default function TrainerManaged() {
         {res.note && <div className="dim small" style={{ lineHeight: 1.4, marginTop: 4 }}>{res.note}</div>}
         <div className="dim small" style={{ lineHeight: 1.4, marginTop: 4 }}>В дневнике: {counts}</div>
       </div>
+      <PassCard linkId={linkId} />
       <ComplianceBlock compliance={res.compliance} onSchedule={planSheet} />
       <button className="btn primary" style={{ marginBottom: 12 }} onClick={() => openManagedDiary(res.linkId || linkId, res.name, { from: '/trainer/clients' })}>Открыть дневник</button>
       <ClientLifecycle linkId={linkId} name={res.name} pause={res.pause} onPause={refresh} onArchived={back} />

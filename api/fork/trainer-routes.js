@@ -11,18 +11,31 @@ import {
 } from './trainer.js';
 import { dateIn } from './trainer-compliance.js';
 import { calendarOf } from './trainer-calendar.js';
+import { ARCHIVE_DROPS, VISIT_KEYS, datesChanged, dropKeys, nextLesson, passView, prune, visitsBody, visitsShown } from './visits.js';
 import { managedLinkFor, managedStateIn, managedStateOut, checkCreate, emptyManagedDoc, applyOps, managedView, managedExport, newManagedId } from './trainer-managed.js';
 import { TEMPLATES_MAX, ASSIGN_MAX, buildTemplate, changeTemplate, summaryOf as templateSummary, offerView, writeTemplates, offerSummary, requestIdOf } from './trainer-templates.js';
 
 export function trainerCabinetRoutes({
   db, saveDb, json, readBody, readSession, audit, tooMany, DATA, UNREADABLE, readStateStrict, readStateCached, forClient, stateFile, removeAccount,
-  stateIdentityMatches, commitBody, stateBodyError, service,
+  stateIdentityMatches, commitBody, stateBodyError, userNow, service,
 }) {
   const {
     TRAINER_INVITE_CREATES, TRAINER_INVITE_TRIES, TRAINER_READS, TRAINER_WRITES, TRAINER_MANAGED_CREATES, trainerReadNoted, trainerFail, trainerCaller,
     tellClient, trainerToday, trainerCompliance, trainerDayFor, rememberZone, managedTarget, managedClientOf, trainerInviteFor, shownArchive, clientAvatar,
     telegramClientTarget, templateCaller, templatesOr503, deliverToLink, linkIdsOf, routinesOfDiary, takeOffer,
   } = service;
+  // What the client is told about their lessons (section 19): what is left of the pass, the next one, both switches.
+  function lessonsFor(link, coach) {
+    const view = passView(link);
+    const now = (coach.trainer?.tz && userNow(coach.trainer.tz)) || userNow('UTC');
+    return { pass: view && { size: view.size, used: view.used, left: view.left, ahead: view.ahead }, next: nextLesson(link, now), tell: !!link.tell, quiet: !!link.quiet };
+  }
+  // An ended link keeps nothing about lessons; the way back is for a save that fails.
+  function endVisits(link) {
+    const kept = Object.fromEntries(VISIT_KEYS.filter(k => link[k] !== undefined).map(k => [k, link[k]]));
+    dropKeys(link, VISIT_KEYS);
+    return () => Object.assign(link, kept);
+  }
   return {
     // Trainer mode, stage 1 (TG14): a trainer reads what a client chose to open, nothing more.
     // Every check is made on every request from db.json (no cached rights); a client is only ever
@@ -43,6 +56,7 @@ export function trainerCabinetRoutes({
         asClient: link && coach ? { linkId: link.id, coachName: displayName(coach), grants: link.grants, consentAt: link.consentAt, status: link.status,
           // The reason is the trainer's own note; the client is told only that there is a pause and until when.
           ...(link.status === 'active' && pauseOf(link, trainerToday(coach)) ? { pause: { until: pauseOf(link, trainerToday(coach)).until } } : {}),
+          ...(link.status === 'active' ? lessonsFor(link, coach) : {}),
           // Offers (section 17) only on an active link: an archived one hands the trainer nothing, offers included.
           offers: link.status === 'active' ? (Array.isArray(link.offers) ? link.offers : []).map(o => offerSummary(o, displayName(coach))) : [] } : null
       });
@@ -68,7 +82,7 @@ export function trainerCabinetRoutes({
       // The archived Telegram clients end with the role: the client keeps their data and is free to find another trainer.
       const archived = body.enabled ? [] : archivedLinks(db, user.id);
       const archivedBefore = archived.map(l => JSON.stringify(l));
-      archived.forEach(l => { l.status = 'revoked'; l.revokedAt = new Date().toISOString(); l.revokedBy = 'coach'; delete l.archivedAt; delete l.offers; delete l.assigned; });
+      archived.forEach(l => { l.status = 'revoked'; l.revokedAt = new Date().toISOString(); l.revokedBy = 'coach'; delete l.archivedAt; delete l.offers; delete l.assigned; endVisits(l); });
       try { saveDb(); } catch (error) {
         if (before) user.trainer = before; else delete user.trainer;
         invites.forEach(i => { delete i.revokedAt; });
@@ -211,6 +225,8 @@ export function trainerCabinetRoutes({
         clients.push({ linkId: link.id, name: displayName(client), since: link.consentAt, grants: link.grants, ...clientAvatar(client, link), schedule: link.schedule || null, dates: link.dates || {},
           ...calendarOf(link, S === UNREADABLE ? null : S, today),
           pause: pauseOf(link, today),
+          visits: visitsShown(link, today), pass: passView(link), tell: !!link.tell, quiet: !!link.quiet,
+          answers: Object.fromEntries(Object.entries(link.answers || {}).filter(([d]) => d >= today)),
           ...(link.managed ? { managed: true, note: link.note || '' } : {}),
           ...(S && S !== UNREADABLE ? summaryOf(S, link.grants) : {}),
           compliance: trainerCompliance(user, link, S) });
@@ -395,7 +411,8 @@ export function trainerCabinetRoutes({
       const S = readStateStrict(t.client.id);
       if (S === UNREADABLE) return trainerFail(res, 503, 'unreadable', 'Дневник сейчас не читается, попробуйте позже');
       audit(req, 'trainer.managed.export', { user, target: t.client });
-      json(res, 200, managedExport(displayName(t.client), S || {}));
+      const { visits, pass } = t.link;
+      json(res, 200, { ...managedExport(displayName(t.client), S || {}), ...(visits || pass ? { lessons: { visits: visits || {}, pass: passView(t.link) } } : {}) });
     },
     'DELETE /api/trainer/managed/{id}': async (req, res) => {
       const user = trainerCaller(req, res);
@@ -570,13 +587,17 @@ export function trainerCabinetRoutes({
       if (!link) return trainerFail(res, 404, 'link-gone', 'Связь не найдена');
       const today = trainerDayFor(user, body), made = checkDates(body, today);
       if (made.error) return trainerFail(res, 400, made.error, made.text);
-      const kept = link.dates;
-      const undo = () => { if (kept === undefined) delete link.dates; else link.dates = kept; };
+      const kept = JSON.stringify(link);
+      const undo = () => { for (const k of Object.keys(link)) delete link[k]; Object.assign(link, JSON.parse(kept)); };
       if (!applyDates(link, made.changes, today)) { undo(); return trainerFail(res, 409, 'dates-full', 'Слишком много разовых изменений. Поменяйте обычное расписание'); }
+      // A lesson cancelled or moved takes back what was marked as not held, and the diary speaks for each changed day.
+      const workouts = readStateCached(link.clientUid)?.workouts;
+      datesChanged(link, made.changes, date => Array.isArray(workouts) && workouts.some(w => w?.d === date));
+      prune(link, today);
       const undoZone = rememberZone(user, body);
       try { saveDb(); } catch (error) { undo(); undoZone(); throw error; }
       audit(req, 'trainer.schedule', { user, target: db.users.find(u => u.id === link.clientUid) });
-      json(res, 200, { dates: link.dates || {} });
+      json(res, 200, { dates: link.dates || {}, ...visitsBody(link, today) });
     },
     // Pause (TG14): the client stays, the place and the access stay; no reminder, and the days are not held against the
     // client's plan (link.pauses, trainer.js pausedOn). 'until' is the last paused day, null is no end. The trainer's own.
@@ -636,6 +657,7 @@ export function trainerCabinetRoutes({
       const before = JSON.stringify(link);
       if (!db.trainerLinks.includes(link) || link.status !== 'active') return trainerFail(res, 404, 'link-gone', 'Связь не найдена');
       archiveLink(link, trainerDayFor(user, body), new Date().toISOString());
+      dropKeys(link, ARCHIVE_DROPS);
       const undoZone = rememberZone(user, body);
       try { saveDb(); } catch (error) { undoZone(); for (const k of Object.keys(link)) delete link[k]; Object.assign(link, JSON.parse(before)); throw error; }
       trainerReadNoted.delete(link.id);
@@ -682,12 +704,14 @@ export function trainerCabinetRoutes({
       link.status = 'revoked'; link.revokedAt = new Date().toISOString(); link.revokedBy = link.clientUid === user.id ? 'client' : 'coach';
       // Nothing offered to the client stays on an ended link (templates, section 17).
       delete link.archivedAt; delete link.pause; delete link.offers; delete link.assigned;
+      const undoVisits = endVisits(link);
       try { saveDb(); } catch (error) {
         link.status = was.status; delete link.revokedAt; delete link.revokedBy;
         if (was.archivedAt) link.archivedAt = was.archivedAt;
         if (was.pause) link.pause = was.pause;
         if (was.offers) link.offers = was.offers;
         if (was.assigned) link.assigned = was.assigned;
+        undoVisits();
         throw error;
       }
       trainerReadNoted.delete(link.id);

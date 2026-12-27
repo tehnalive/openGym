@@ -4,7 +4,9 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Navigate } from 'react-router-dom'
 import { useCabinetData } from './cabinet.js'
-import { anyPlan, awayClients, clockOf, dayTitle, isoOf, nextUp, sessionsOn } from './calendar.js'
+import { anyPlan, awayClients, clockOf, dateText, dayTitle, isoOf, nextUp, sessionsOn } from './calendar.js'
+import { needsMark, passLeft, passNow, trainedOn, unmarked } from './visits.js'
+import { markVisit, notHeld, useSending } from './marking.js'
 import { scheduleText } from './trainer.js'
 import CalendarStrip from './CalendarStrip.jsx'
 import { dateSheet, sessionSheet, usualWeekSheet } from './TrainerSession.jsx'
@@ -13,7 +15,7 @@ import { openDiary } from './ManagedBar.jsx'
 import { runningWorkout } from './managed-mode.js'
 import { menuSheet } from '../../sheets.jsx'
 import { tappable } from '../../lib/use-sheet-keyboard.js'
-import { plural } from '../plan-link.js'
+import { peekPendingDay, plural, takePendingDay } from '../plan-link.js'
 import ProfileAvatar from '../ProfileAvatar.jsx'
 import Elapsed from '../../components/Elapsed.jsx'
 import Icon from '../../components/Icon.jsx'
@@ -31,7 +33,22 @@ function useNow() {
 }
 
 const WORDS = { done: 'Тренировка записана', extra: 'Тренировка не по расписанию', missed: 'Тренировки не было', off: 'Отменено' }
-const wordsOf = s => WORDS[s.state] || s.routine || (s.once ? 'Разовое занятие' : '')
+const MARKED = { came: 'Занятие было', auto: 'Тренировка записана', burned: 'Занятия не было, списано', missed: 'Занятия не было' }
+function wordsOf(s, ask) {
+  if (s.mark === 'missed' && s.client.pass && trainedOn(s.client, s.date)) return 'Тренировка записана, не списана'
+  return MARKED[s.mark] || (ask ? 'Занятие было?' : WORDS[s.state] || s.routine || (s.once ? 'Разовое занятие' : ''))
+}
+/** The parts of a row's second line: what became of the session, the client's answer and, today, the ticket. */
+function lineOf(s, today, running, ask) {
+  const words = running ? 'Идёт тренировка' : wordsOf(s, ask)
+  const ahead = s.state === 'planned' && !ask && !running
+  const pass = s.client.pass
+  return [
+    words && { text: words, warn: !s.mark && !ask && s.state === 'missed' },
+    ahead && s.answer && (s.answer === 'no' ? { text: 'не сможет', warn: true } : { text: 'придёт' }),
+    s.date === today && s.state !== 'off' && pass && (s.state === 'planned' ? passNow(pass) : { text: passLeft(pass) }),
+  ].filter(Boolean)
+}
 
 /** Under the title: what is next today. */
 function todayLine(clients, today, clock) {
@@ -43,14 +60,23 @@ function todayLine(clients, today, clock) {
   return day.some(s => s.state !== 'off') ? 'Сегодня занятий больше нет' : 'Сегодня занятий нет'
 }
 
-function Session({ s, today, running, timed, onOpen }) {
-  const go = s.client.managed && s.date === today && s.state === 'planned' && !running
-  const words = running ? 'Идёт тренировка' : wordsOf(s)
+function Session({ s, today, clock, running, timed, onOpen }) {
+  const ask = !running && needsMark(s, today, clock)
+  const busy = !!useSending(x => x[s.linkId])
+  const go = s.client.managed && s.date === today && s.state === 'planned' && !running && !ask
+  const line = lineOf(s, today, running, ask)
   // The name is the row's own button, stretched over all of it (openGym's .tap-main); «Начать» stands beside it, above.
   return <div className={'item tap-host tc-row' + (s.state === 'off' ? ' off' : '')}>
     {timed && <span className="tc-time">{s.time}</span>}
     <ProfileAvatar user={{ id: s.linkId, name: s.name, avatarUrl: s.client.avatarUrl }} size={36} neutral />
-    <button type="button" className="grow item-open tap-main" aria-haspopup="dialog" onClick={onOpen}><span className="tt">{s.name}</span>{words && <span className={'ss' + (s.state === 'missed' ? ' tc-warn' : '')}>{words}</span>}</button>
+    <div className="grow">
+      <button type="button" className="item-open tap-main" aria-haspopup="dialog" onClick={onOpen}><span className="tt">{s.name}</span>
+        {line.length > 0 && <span className="ss tc-line"><span>{line.map((p, i) => <span key={i} className={p.warn ? 'tc-warn' : undefined}><i>{i > 0 && ' · '}</i>{p.text}</span>)}</span></span>}</button>
+      {ask && <div className="tc-mark">
+        <button type="button" className="btn sm tinted" disabled={busy} aria-label={'Занятие было: ' + s.name} onClick={() => markVisit(s.linkId, s.date, 'came')}>Было</button>
+        <button type="button" className="btn sm" disabled={busy} aria-label={'Занятия не было: ' + s.name} onClick={() => notHeld(s.client, s.date)}>Не было</button>
+      </div>}
+    </div>
     {s.state === 'done' || s.state === 'extra' ? <Icon name="check" className="tc-ok" />
       : go ? <button type="button" className="btn sm tinted" aria-label={'Начать тренировку: ' + s.name} onClick={() => openDiary(s.client, { from: '/trainer', start: true })}>Начать</button>
         : <Icon name="chevronRight" className="chev" />}
@@ -60,7 +86,8 @@ function Session({ s, today, running, timed, onOpen }) {
 export default function TrainerCalendar() {
   const { me, clients, error } = useCabinetData()
   const now = useNow(), today = isoOf(now), clock = clockOf(now)
-  const [day, setDay] = useState(today)
+  const [day, setDay] = useState(() => peekPendingDay() || today)   // the bot's link to a day
+  useEffect(() => { takePendingDay() }, [])
   const [month, setMonth] = useState(false)
   // Left open overnight, "today" moves on by itself.
   const [seen, setSeen] = useState(today)
@@ -74,6 +101,11 @@ export default function TrainerCalendar() {
   const timed = sessions.some(s => s.time)
   const count = sessions.filter(s => s.state !== 'off').length
   // The line of the present minute stands before the first session still to come.
+  const late = day === today ? unmarked(clients, today) : []
+  const lateSheet = () => menuSheet({
+    title: 'Не отмечено',
+    items: late.map(s => ({ lead: <ProfileAvatar user={{ id: s.linkId, name: s.name, avatarUrl: s.client.avatarUrl }} size={32} neutral />, label: s.name, sub: [dayTitle(s.date, today), s.time].filter(Boolean).join(', '), onClick: () => setDay(s.date) })),
+  })
   const line = day === today && timed ? sessions.findIndex(s => !s.time || s.time > clock) : -1
   const nowLine = <div key="now" className="tc-now" aria-hidden="true">{clock}</div>
   const chooseWeek = () => (clients.length === 1 ? usualWeekSheet(clients[0]) : menuSheet({
@@ -106,12 +138,17 @@ export default function TrainerCalendar() {
             <button className="btn primary" onClick={chooseWeek}>Задать расписание</button>
           </div>
           : <>
+            {late.length > 0 && <div className="list tc-late"><div className="item" {...tappable(lateSheet)}>
+              <div className="grow"><div className="tt">Не отмечено занятий: {late.length}</div>
+                <div className="ss">{late.map(s => s.name + ' ' + dateText(s.date).replace(' ', '\u00a0')).join(', ')}</div></div>
+              <Icon name="chevronRight" className="chev" />
+            </div></div>}
             <div className="tc-h"><h2>{dayTitle(day, today)}</h2>
               {day !== today ? <button type="button" className="btn ghost sm" onClick={() => setDay(today)}>Сегодня</button>
                 : count > 0 && <span className="dim small">{count} {plural(count, 'занятие', 'занятия', 'занятий')}</span>}</div>
             {sessions.length > 0 && <div className="list tc-list">{sessions.flatMap((s, i) => [
               i === line && nowLine,
-              <Session key={s.linkId} s={s} today={today} timed={timed} running={running.some(x => x.c.linkId === s.linkId)} onOpen={() => sessionSheet(s, { today, onDay: setDay })} />,
+              <Session key={s.linkId} s={s} today={today} clock={clock} timed={timed} running={running.some(x => x.c.linkId === s.linkId)} onOpen={() => sessionSheet(s, { today, onDay: setDay })} />,
             ])}{timed && day === today && line < 0 && nowLine}</div>}
             {clients && !sessions.length && <div className="tc-none"><span className="dim">Занятий нет</span>
               {day >= today && <button type="button" className="btn ghost sm" onClick={() => dateSheet({ date: day, today, onDay: setDay })}>Записать</button>}</div>}

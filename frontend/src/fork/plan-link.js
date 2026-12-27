@@ -10,6 +10,9 @@ const ID_RE = /^p_([A-Za-z0-9_-]{8,32})$/
 // A trainer's invitation (TG14): the whole `t_<22>` string is the token the server wants.
 const TRAINER_RE = /^(t_[A-Za-z0-9_-]{22})$/
 const TRAINER_SEEN_KEY = 'opengym_seen_trainer_invites'
+// The bot's link to one day of the trainer's calendar.
+const DAY_RE = /^d_(\d{4})(\d{2})(\d{2})$/
+const DAY_SEEN_KEY = 'opengym_seen_days'
 const SEEN_KEY = 'opengym_seen_shares'    // sessionStorage: ids already shown in this Mini App session
 const ADDED_KEY = 'opengym_added_shares'  // localStorage: ids already added on this device
 
@@ -25,12 +28,22 @@ export const trainerTokenOf = param => {
   return m ? m[1] : null
 }
 
-/** What a launch link carries, by its prefix: `p_` a shared plan, `t_` a trainer's invitation. */
+/** 'YYYY-MM-DD' of a `d_YYYYMMDD` link, only for a day there is. */
+export function dayOf(param) {
+  const m = DAY_RE.exec(typeof param === 'string' ? param : '')
+  if (!m) return null
+  const iso = `${m[1]}-${m[2]}-${m[3]}`, at = new Date(iso + 'T12:00:00Z')
+  return !Number.isNaN(+at) && at.toISOString().startsWith(iso) ? iso : null
+}
+
+/** What a launch link carries, by its prefix: `p_` a shared plan, `t_` a trainer's invitation, `d_` a day. */
 export function launchOf(param) {
   const id = shareIdOf(param)
   if (id) return { kind: 'plan', id }
   const token = trainerTokenOf(param)
-  return token ? { kind: 'trainer', token } : null
+  if (token) return { kind: 'trainer', token }
+  const date = dayOf(param)
+  return date ? { kind: 'day', date } : null
 }
 
 /** The launch's start_param. The signed initData is read first; initDataUnsafe is the SDK's own
@@ -51,6 +64,7 @@ const writeList = (storage, key, list) => { try { storage.setItem(key, JSON.stri
 
 let pending = null
 let pendingTrainer = null
+let pendingDay = null
 
 /** Remember the shared plan (or a trainer's invitation) a launch asked for, until the app can show it
  *  (after sign-in and, for a new profile, after the first-run setup). A link already shown in this
@@ -62,6 +76,12 @@ export function capturePendingShare(sdk) {
     let seen = []
     try { seen = readList(window.sessionStorage, TRAINER_SEEN_KEY) } catch { /* no storage */ }
     if (!seen.includes(launch.token)) pendingTrainer = launch.token
+    return null
+  }
+  if (launch?.kind === 'day') {
+    let seen = []
+    try { seen = readList(window.sessionStorage, DAY_SEEN_KEY) } catch { /* no storage */ }
+    if (!seen.includes(launch.date)) pendingDay = launch.date
     return null
   }
   const id = launch?.id
@@ -98,6 +118,18 @@ export function takePendingTrainer() {
 }
 
 export const clearPendingTrainer = () => { pendingTrainer = null }
+
+export const peekPendingDay = () => pendingDay
+
+/** The waiting day, once (marked as shown for this session, like takePendingShare). */
+export function takePendingDay() {
+  const date = pendingDay
+  if (!date) return null
+  pendingDay = null
+  try { const w = window.sessionStorage; writeList(w, DAY_SEEN_KEY, [...readList(w, DAY_SEEN_KEY), date]) } catch { /* no storage */ }
+  return date
+}
+export const clearPendingDay = () => { pendingDay = null }
 
 /** Whether this plan is already among the routines. The routine carries the label (it travels
  *  with the profile to the other devices); the device list covers a routine since deleted. */

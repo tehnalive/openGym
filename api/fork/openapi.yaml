@@ -250,6 +250,24 @@ paths:
                         description: 'Only while the trainer has the client on pause. The trainer''s reason is not shown to the client.'
                         properties:
                           until: { type: string, nullable: true, description: 'Last paused day, YYYY-MM-DD; null is no end.' }
+                      pass:
+                        type: object
+                        nullable: true
+                        description: 'Only on an active link, like `next`, `tell` and `quiet`: the current pack, the lessons left in all and those in the packs after it.'
+                        properties:
+                          size: { type: integer }
+                          used: { type: integer }
+                          left: { type: integer }
+                          ahead: { type: integer }
+                      next:
+                        type: object
+                        nullable: true
+                        description: 'The nearest lesson within 14 days, pauses skipped.'
+                        properties:
+                          date: { type: string }
+                          time: { type: string }
+                      tell: { type: boolean }
+                      quiet: { type: boolean }
                       offers:
                         type: array
                         description: 'Open offers from the trainer (TRAINER_MODE.md section 17), at most 5, by name only: the routines come with `GET /api/trainer/offers/{id}`. Empty while the link is archived: archiving withdraws them (section 14).'
@@ -495,6 +513,11 @@ paths:
                         away: { type: array, items: { type: object, properties: { from: { type: string }, to: { type: string, nullable: true } } }, description: 'The pauses and the archive that touch those 45 days. Only when there were any.' }
                         plan: { type: object, additionalProperties: { type: string }, description: 'The routine the diary has for each of the next 14 days. Only for a client without Telegram.' }
                         compliance: { $ref: '#/components/schemas/TrainerCompliance' }
+                        visits: { $ref: '#/components/schemas/TrainerVisits' }
+                        pass: { $ref: '#/components/schemas/TrainerPass' }
+                        answers: { type: object, additionalProperties: { type: string, enum: ['yes', 'no'] }, description: 'What the client told the bot, by date, from today on.' }
+                        tell: { type: boolean, description: 'The bot asks the client the evening before.' }
+                        quiet: { type: boolean, description: 'The client switched those messages off.' }
                   archived:
                     type: array
                     items:
@@ -1394,7 +1417,8 @@ paths:
       description: |
         What is different on one date, without touching the usual week: `time` (or an empty one) says the client comes that
         day, `off` that they do not, `reset` goes back to the week. A session moved to another day is two changes in one
-        call. The reminders and the plan compliance follow. A date may be up to 60 days back and a year ahead. Only the
+        call. The reminders and the plan compliance follow. A day turned `off` loses a `missed` or `burned` mark, and each
+        changed day is settled against the diary (see `/visits`). A date may be up to 60 days back and a year ahead. Only the
         trainer of an active link; anything else answers `404 link-gone`.
       requestBody:
         required: true
@@ -1426,6 +1450,8 @@ paths:
                 type: object
                 properties:
                   dates: { type: object, additionalProperties: { type: string, nullable: true } }
+                  visits: { $ref: '#/components/schemas/TrainerVisits' }
+                  pass: { $ref: '#/components/schemas/TrainerPass' }
         '400':
           description: A date or a time is not valid.
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -1434,6 +1460,183 @@ paths:
         '409':
           description: More than 200 changes (`dates-full`).
         '429': { $ref: '#/components/responses/TooManyRequests' }
+  /api/trainer/links/{id}/visits:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The link id.
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,32}$' }
+    put:
+      tags: [data]
+      operationId: markTrainerVisit
+      summary: Mark whether a lesson was held
+      description: |
+        The trainer's mark for one day, from 60 days back to today: `came` (held, spent from the pass), `burned` (not
+        held, spent all the same), `missed` (not held, not spent), or null to take the mark off, after which a workout
+        in the diary counts again (`auto`). Only the trainer of an active link.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [date, mark]
+              properties:
+                date: { type: string, description: YYYY-MM-DD }
+                mark: { type: string, enum: [came, burned, missed], nullable: true }
+                tz: { type: string }
+      responses:
+        '200':
+          description: The journal for the last 100 days and the pass.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  visits: { $ref: '#/components/schemas/TrainerVisits' }
+                  pass: { $ref: '#/components/schemas/TrainerPass' }
+        '400':
+          description: '`date-invalid` or `mark-invalid`.'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: 'Not a trainer (`not-trainer`) or not a Telegram profile.'
+        '404':
+          description: 'Not the caller''s active link (`link-gone`).'
+        '409':
+          description: '`burned` with no pass, or before it began (`no-pass`).'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/trainer/links/{id}/pass:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The link id.
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,32}$' }
+    put:
+      tags: [data]
+      operationId: changeTrainerPass
+      summary: Start, extend, correct or close a client's lesson pass
+      description: |
+        `start` (`size` 1..100, `left` 0..size, default `size`) counts from today; `add` (`size`) puts another pack
+        after the current ones; `left` (`left`, -50 to the lessons bought) corrects what remains; `ask` (`on`) says
+        whether the bot asks the trainer after a lesson; `stop` closes the pass, the marks made by hand stay. Only the
+        trainer of an active link.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [op]
+              properties:
+                op: { type: string, enum: [start, add, left, ask, stop] }
+                size: { type: integer }
+                left: { type: integer }
+                on: { type: boolean }
+                tz: { type: string }
+      responses:
+        '200':
+          description: The journal for the last 100 days and the pass.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  visits: { $ref: '#/components/schemas/TrainerVisits' }
+                  pass: { $ref: '#/components/schemas/TrainerPass' }
+        '400':
+          description: '`pass-invalid`.'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: 'Not a trainer (`not-trainer`) or not a Telegram profile.'
+        '404':
+          description: 'Not the caller''s active link (`link-gone`).'
+        '409':
+          description: '`pass-exists` (start) or `no-pass` (everything else).'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/trainer/links/{id}/reminders:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The link id.
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,32}$' }
+    put:
+      tags: [data]
+      operationId: setTrainerLessonReminders
+      summary: Switch the messages to the client about lessons
+      description: |
+        Either side of an active link. From the trainer it sets `tell` (ask the client the evening before); from the
+        client it sets `quiet` to the opposite of `on` (do not write to me).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [on]
+              properties:
+                on: { type: boolean }
+                tz: { type: string }
+      responses:
+        '200':
+          description: Both switches as stored.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tell: { type: boolean }
+                  quiet: { type: boolean }
+        '400':
+          description: '`bad-request`.'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: 'Not a trainer (`not-trainer`) or not a Telegram profile.'
+        '404':
+          description: 'Not the caller''s active link (`link-gone`).'
+        '409':
+          description: 'The trainer''s switch for a client without Telegram (`managed-link`).'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/telegram/callback:
+    post:
+      tags: [auth]
+      operationId: pressTelegramButton
+      summary: A button under one of the bot's messages (the bot process only)
+      description: |
+        No session. `sig` is hex HMAC-SHA256 of `at.from.data` with the key HMAC-SHA256("zhimolost-bot-callback", bot
+        token); `at` (milliseconds) may be 60 seconds off, and a signature counts once.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [at, from, data, sig]
+              properties:
+                at: { type: integer }
+                from: { type: string, description: The Telegram id of who pressed. }
+                data: { type: string, maxLength: 64 }
+                sig: { type: string }
+      responses:
+        '200':
+          description: What the bot is to do with the message. Without `text` it stays as it is.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  text: { type: string }
+                  keyboard: { type: array, items: { type: array, items: { type: object } }, description: 'Telegram inline_keyboard rows.' }
+                  toast: { type: string }
+        '403':
+          description: '`bad-signature`.'
+
   /api/trainer/links/{id}/pause:
     parameters:
       - name: id
@@ -1675,6 +1878,21 @@ components:
         workouts: { type: integer }
         from: { type: string, nullable: true }
         to: { type: string, nullable: true }
+    TrainerVisits:
+      type: object
+      description: 'The lessons journal by date. came, auto (a workout in the diary) and burned are spent from the pass; missed is not.'
+      additionalProperties: { type: string, enum: [came, auto, burned, missed] }
+    TrainerPass:
+      type: object
+      nullable: true
+      description: 'The lesson pass, null without one. `size` and `used` are of the current pack, `left` of all packs (negative is a debt), `ahead` in the packs after it.'
+      properties:
+        size: { type: integer }
+        used: { type: integer }
+        left: { type: integer }
+        ahead: { type: integer }
+        since: { type: string }
+        ask: { type: boolean }
     TrainerGrants:
       type: object
       description: What a client opened to the trainer. Photos and the AI coach chat cannot be opened. `stats` needs `history`.

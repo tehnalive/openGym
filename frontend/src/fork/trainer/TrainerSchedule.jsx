@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useUI } from '../../store/useUI.js'
 import { trainerApi, errorText, WEEKDAYS } from './trainer.js'
+import { patchClient, useCabinet } from './cabinet.js'
 import { Button, Switch } from '../../components/ui.jsx'
 import Icon from '../../components/Icon.jsx'
 
@@ -32,7 +33,7 @@ export function remindAt(time) {
   return pad(Math.floor(at / 60)) + ':' + pad(at % 60)
 }
 
-function Step({ label, value, onMinus, onPlus }) {
+export function Step({ label, value, onMinus, onPlus }) {
   return <div className="sched-step">
     <button type="button" aria-label={'Меньше: ' + label} onClick={onMinus}><Icon name="minus" /></button>
     <span aria-label={label} role="status">{value}</span>
@@ -69,6 +70,11 @@ function ScheduleForm({ linkId, name, schedule, close, onSaved }) {
   const [times, setTimes] = useState(schedule?.times || {})
   const [whose, setWhose] = useState(0)   // whose time the picker sets: 0 is every day, else the ISO weekday
   const [remind, setRemind] = useState(!!schedule?.remind)
+  // Asking the client the evening before: only for one who is in Telegram (section 19).
+  const client = useCabinet(s => s.clients?.find(c => c.linkId === linkId))
+  const asks = !!client && !client.managed && typeof client.tell === 'boolean'
+  const [ownTell, setTell] = useState(null)
+  const tell = ownTell ?? !!client?.tell
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const timeOf = d => times[d] ?? time
@@ -80,7 +86,13 @@ function ScheduleForm({ linkId, name, schedule, close, onSaved }) {
     try {
       const own = Object.fromEntries(Object.entries(times).filter(([d, t]) => days.includes(Number(d)) && t !== time))
       const r = await trainerApi.setSchedule(linkId, { days, time, ...(Object.keys(own).length ? { times: own } : {}), remind })
-      onSaved?.(r.schedule)
+      // The list is read again by onSaved, so the switch goes first: a slow answer would bring the old one back.
+      try {
+        if (asks && tell !== client.tell) {
+          const said = await trainerApi.reminders(linkId, tell)
+          patchClient(linkId, { tell: said.tell, quiet: said.quiet })
+        }
+      } finally { onSaved?.(r.schedule) }
       close()
     } catch (e) { setError(errorText(e)); setBusy(false) }
   }
@@ -115,6 +127,13 @@ function ScheduleForm({ linkId, name, schedule, close, onSaved }) {
       </div>
       <Switch checked={remind} aria-label="Напоминать" onChange={setRemind} />
     </div>
+    {asks && <div className="sched-remind">
+      <div style={{ minWidth: 0 }}>
+        <div className="tt" style={{ fontSize: 15 }}>Спрашивать подопечного накануне</div>
+        <div className="dim small" style={{ lineHeight: 1.35 }}>{client.quiet ? 'У подопечного эти сообщения выключены.' : 'Вечером перед занятием бот спросит, придёт ли, и передаст вам ответ.'}</div>
+      </div>
+      <Switch checked={tell} aria-label="Спрашивать подопечного накануне" onChange={setTell} />
+    </div>}
 
     {error && <div role="alert" className="small" style={{ color: 'var(--red)', margin: '8px 0', lineHeight: 1.4 }}>{error}</div>}
     <div className="sched-actions">

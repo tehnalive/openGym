@@ -47,7 +47,10 @@ export function trainerService({ db, saveDb, json, readSession, audit, tooMany, 
   // is read once. null when the history is closed or the document is unreadable.
   function trainerCompliance(user, link, S) {
     if (!link.grants || !link.grants.history || S === UNREADABLE) return null;
-    return complianceOf({ workouts: S && S.workouts, schedule: link.schedule, link, today: trainerToday(user), tz: user.trainer && user.trainer.tz });
+    // A lesson the trainer marked as held is a training day, with a record of it or not.
+    const came = Object.entries(link.visits || {}).filter(([, mark]) => mark === 'came').map(([d]) => ({ d }));
+    const workouts = came.length ? [...(Array.isArray(S?.workouts) ? S.workouts : []), ...came] : S && S.workouts;
+    return complianceOf({ workouts, schedule: link.schedule, link, today: trainerToday(user), tz: user.trainer && user.trainer.tz });
   }
   // The trainer's day for a request that carries the app's time zone (`tz`): the zone is kept for the reminders, as the
   // schedule does, and the day is counted in it.

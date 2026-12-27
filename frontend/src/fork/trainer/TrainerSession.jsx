@@ -8,17 +8,21 @@ import { dateText, dayTitle, isoOf, nearby, sessionOn } from './calendar.js'
 import { loadCabinet, patchClient, useCabinet } from './cabinet.js'
 import { TimePicker, scheduleSheet } from './TrainerSchedule.jsx'
 import CalendarStrip from './CalendarStrip.jsx'
+import { billable, canMark, cap, passLeft } from './visits.js'
+import { markItems } from './marking.js'
+import { passSheet } from './PassSheet.jsx'
 import { openDiary } from './ManagedBar.jsx'
 import { runningWorkout } from './managed-mode.js'
 import { menuSheet } from '../../sheets.jsx'
 import { Button } from '../../components/ui.jsx'
 
 const toast = m => useUI.getState().toast(m)
+const BACK = 'Списанное занятие вернётся в абонемент'
 
 /** Send the changes for one client and show them at once; the percentages follow with the next list. */
 async function change(linkId, changes) {
-  const { dates } = await trainerApi.setDates(linkId, changes)
-  patchClient(linkId, { dates })
+  const { dates, visits, pass } = await trainerApi.setDates(linkId, changes)
+  patchClient(linkId, { dates, ...(visits ? { visits } : {}), ...(pass !== undefined ? { pass } : {}) })
   loadCabinet()
 }
 const changeNow = (linkId, changes, done) => change(linkId, changes).then(() => toast(done), e => toast(errorText(e)))
@@ -30,7 +34,7 @@ export const usualWeekSheet = c => scheduleSheet({ linkId: c.linkId, name: c.nam
 export function sessionSheet(s, { today, onDay }) {
   const c = s.client, running = !!runningWorkout(c.linkId), ahead = s.date >= today
   const open = more => openDiary(c, { from: '/trainer', ...more })
-  const week = scheduleText(c.schedule)
+  const week = scheduleText(c.schedule), burned = s.mark === 'burned' && billable(c, s.date)
   menuSheet({
     title: s.name,
     subtitle: [dayTitle(s.date, today), s.time].filter(Boolean).join(', ') + (s.once ? ' · разово' : ''),
@@ -38,11 +42,14 @@ export function sessionSheet(s, { today, onDay }) {
       c.managed && (running || (s.date === today && s.state === 'planned')) && { icon: 'play', accent: true, label: running ? 'Продолжить тренировку' : 'Начать тренировку', sub: s.routine, onClick: () => open({ start: true }) },
       { icon: 'note', label: 'Открыть дневник', sub: c.managed ? '' : 'Только чтение', onClick: () => open() },
     ] }, { items: [
+      ...(s.state !== 'off' && canMark(c, s.date, today) ? markItems(c, s.date) : []),
+      c.pass !== undefined && { icon: 'hourglass', label: 'Абонемент', sub: c.pass ? cap(passLeft(c.pass)) : 'Не заведён', chevron: true, onClick: () => passSheet(c) },
+    ] }, { items: [
       s.state === 'off'
         ? { icon: 'check', label: 'Вернуть занятие', onClick: () => changeNow(s.linkId, [{ date: s.date, reset: true }], 'Занятие возвращено') }
-        : (s.state === 'planned' || s.state === 'missed') && { icon: 'calendar', label: 'Перенести', sub: 'На другой день или время', onClick: () => dateSheet({ session: s, today, onDay }) },
+        : (s.state === 'planned' || s.state === 'missed') && { icon: 'calendar', label: 'Перенести', sub: burned ? BACK : 'На другой день или время', onClick: () => dateSheet({ session: s, today, onDay }) },
       s.state === 'planned' && { icon: 'xmark', label: s.once && !week ? 'Убрать занятие' : 'Отменить занятие', sub: 'Только ' + dateText(s.date), onClick: () => changeNow(s.linkId, [{ date: s.date, off: true }], 'Занятие отменено') },
-      s.state === 'missed' && { icon: 'xmark', label: 'Не считать пропуском', sub: 'День уйдёт из процента', onClick: () => changeNow(s.linkId, [{ date: s.date, off: true }], 'День не считается') },
+      s.state === 'missed' && { icon: 'xmark', label: 'Не считать пропуском', sub: burned ? BACK : 'День уйдёт из процента', onClick: () => changeNow(s.linkId, [{ date: s.date, off: true }], burned ? 'Занятие вернулось в абонемент' : 'День не считается') },
       ahead && { icon: 'repeat', label: 'Обычное расписание', sub: week || 'Дни не заданы', onClick: () => usualWeekSheet(c) },
     ] }],
   })

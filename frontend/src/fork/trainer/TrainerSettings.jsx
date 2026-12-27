@@ -6,7 +6,10 @@ import { useStore } from '../../store/useStore.js'
 import { useUI } from '../../store/useUI.js'
 import { closeThenNav, nav } from '../../lib/nav.js'
 import { trainerApi, errorText, grantsText, pauseText } from './trainer.js'
-import { Button, Check, Row, Section } from '../../components/ui.jsx'
+import { once, useSending } from './marking.js'
+import { dateText } from './calendar.js'
+import { cap, passLeft } from './visits.js'
+import { Button, Check, Row, Section, Switch } from '../../components/ui.jsx'
 import { confirmSheet } from '../../sheets.jsx'
 
 const toast = m => useUI.getState().toast(m)
@@ -39,11 +42,15 @@ function BecomeTrainer({ close }) {
   </>
 }
 
+const passWords = p => (p.left === 0 ? 'Закончился' : cap(passLeft(p)))
+
 export default function TrainerSettings() {
   const user = useStore(s => s.user)
   const [me, setMe] = useState(null)
   const load = useCallback(() => trainerApi.me().then(setMe).catch(() => setMe(false)), [])
   useEffect(() => { if (user) load() }, [user?.id, load])
+  const linkId = me?.asClient?.linkId
+  const sending = !!useSending(s => s[linkId])
   if (!user || !me) return null
 
   const trainer = me.trainer
@@ -68,12 +75,25 @@ export default function TrainerSettings() {
     },
   })
 
+  const askMe = on => once(linkId, async () => {
+    try {
+      const said = await trainerApi.reminders(linkId, on)
+      setMe(m => ({ ...m, asClient: { ...m.asClient, tell: said.tell, quiet: said.quiet } }))
+    } catch (e) { toast(errorText(e)) }
+  })
+  const { next, pass, tell, quiet } = (!archived && me.asClient) || {}
+
   return <>
     {me.asClient && <Section title="Мой тренер" footer={archived
       ? 'Тренер перенёс вас в архив: он не видит ваши данные. Пока связь не завершена, принять другого тренера нельзя.'
       : 'Тренер только смотрит. Вы можете закрыть доступ в любой момент.'}>
       <Row icon="personCircle" iconTint="var(--blue)" title={me.asClient.coachName}
         subtitle={archived ? 'Связь в архиве у тренера' : [me.asClient.pause ? pauseText(me.asClient.pause) : '', 'Открыто: ' + grantsText(me.asClient.grants)].filter(Boolean).join(' · ')} />
+      {next && <Row icon="calendar" iconTint="var(--green)" title="Следующее занятие" subtitle={dateText(next.date) + (next.time ? ' в ' + next.time : '')} />}
+      {pass && <Row icon="hourglass" iconTint="var(--orange)" title="Абонемент" subtitle={passWords(pass)} />}
+      {tell && <Row icon="bell" iconTint="var(--blue)" title="Спрашивать меня накануне">
+        <Switch checked={!quiet} disabled={sending} aria-label="Спрашивать меня накануне" onChange={askMe} />
+      </Row>}
       <Row icon="signOut" iconTint="var(--red)" title={archived ? 'Завершить связь' : 'Прекратить доступ'} danger onClick={endTrust} />
     </Section>}
     {trainer.enabled

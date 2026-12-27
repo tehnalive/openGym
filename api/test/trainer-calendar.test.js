@@ -157,7 +157,7 @@ test('the route: only the trainer of the link, saved, and shown in the client li
   const route = `/api/trainer/links/${linkId}/dates`, today = new Date().toISOString().slice(0, 10);
 
   const made = await coach(route, 'PUT', { changes: [{ date: today, time: '10:00' }, { date: addDays(today, 1), time: '' }], tz: 'UTC' });
-  assert.deepEqual([made.status, made.body], [200, { dates: { [today]: '10:00', [addDays(today, 1)]: '' } }]);
+  assert.deepEqual([made.status, made.body], [200, { dates: { [today]: '10:00', [addDays(today, 1)]: '' }, visits: {}, pass: null }]);
   const row = (await coach('/api/trainer/clients')).body.clients[0];
   assert.deepEqual(row.dates, made.body.dates);
   assert.deepEqual([row.trained, row.plan], [[], {}]);
@@ -166,5 +166,5 @@ test('the route: only the trainer of the link, saved, and shown in the client li
   assert.equal((await other(route, 'PUT', { changes: [{ date: today, off: true }] })).body.code, 'link-gone');
   assert.equal((await coach(route, 'PUT', { changes: [{ date: 'x', off: true }] })).body.code, 'date-invalid');
   assert.deepEqual((await coach('/api/trainer/clients')).body.clients[0].dates, made.body.dates);
-  assert.deepEqual((await coach(route, 'PUT', { changes: [{ date: today, reset: true }, { date: addDays(today, 1), off: true }] })).body, { dates: {} });
+  assert.deepEqual((await coach(route, 'PUT', { changes: [{ date: today, reset: true }, { date: addDays(today, 1), off: true }] })).body, { dates: {}, visits: {}, pass: null });
 });

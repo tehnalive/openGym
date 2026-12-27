@@ -73,6 +73,7 @@ html[data-kbmode="top"] .sheet:has(.picker-search),html[data-kbmode="top"] .shee
 .tc-row.off .grow,.tc-row.off .tc-time,.tc-row.off .sp-avatar{opacity:.55}
 .tc-time{flex:none;width:44px;font-size:var(--fs-callout);font-weight:600;font-variant-numeric:tabular-nums}
 .tc-row .btn{flex:none}
+.tc-row .item-open{width:100%}
 /* a long name gives way: one line by the clock, two in the list of clients (the whole name is the title of its sheet) */
 .tc-list .tt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tc-list.clients .tt{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
@@ -90,6 +91,28 @@ html[data-kbmode="top"] .sheet:has(.picker-search),html[data-kbmode="top"] .shee
 .tc-away{margin:12px 4px 0;line-height:1.4}
 .sheet .tc-cal{margin:0 -8px}
 .tc-hint{margin-top:8px;line-height:1.4}
+/* chips on a card: the card's own colour would hide them */
+.tc-chips .chip:not(.on){background:var(--surface-2)}
+/* sessions held and the season ticket (trainer/TrainerCalendar.jsx, PassSheet.jsx) */
+.tc-warn{color:var(--orange-ink)}
+/* the parts of a row's second line wrap whole; a dot that would open a line stands outside and is cut off */
+.tc-line{overflow:hidden}
+.tc-line>span{display:flex;flex-wrap:wrap;margin-inline-start:-14px}
+.tc-line>span>span{padding-inline-start:14px}
+.tc-line i{display:inline-block;width:14px;margin-inline-start:-14px;font-style:normal;text-align:center;color:var(--label-2)}
+.tc-mark{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.tc-mark .btn{min-height:40px;min-width:72px}
+.tc-late{margin-top:12px}
+.tc-late .ss{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.pass-left{display:flex;align-items:baseline;flex-wrap:wrap;gap:0 8px}
+.pass-left b{font-size:34px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums}
+.pass-bar{display:flex;gap:3px;margin:10px 0 6px}
+.pass-bar i{flex:1;min-width:0;height:8px;border-radius:4px;background:var(--surface-3);overflow:hidden}
+.pass-bar b{display:block;height:100%;background:var(--acc)}
+.pass-bar i.on{background:var(--acc)}
+.pass-bar.warn i.on,.pass-bar.warn b{background:var(--orange)}
+#app .pass-visits,.sheet .pass-visits{display:flex;flex-direction:column}
+.pass-visits .item{min-height:44px;background:var(--surface-2)}
 
 /* The trainer's schedule sheet (trainer/TrainerSchedule.jsx): seven day buttons in one row, chips for the time,
    a stepper pair for any other time. Every control is at least 40px high for a thumb; colours are the app's tokens,

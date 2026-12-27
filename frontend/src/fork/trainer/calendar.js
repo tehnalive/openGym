@@ -61,8 +61,11 @@ const joinedOn = client => { const d = new Date(client.since); return client.sin
 export function sessionOn(client, iso, today) {
   const comes = expectedOn(client, iso), away = awayOn(client, iso, today)
   const trained = Array.isArray(client.trained) && client.trained.includes(iso)
-  const base = { client, linkId: client.linkId, name: client.name, date: iso, time: comes?.time || '', once: !!comes?.once, routine: (client.plan && client.plan[iso]) || '' }
-  if (trained) return { ...base, state: comes && !away ? 'done' : 'extra' }
+  const base = { client, linkId: client.linkId, name: client.name, date: iso, time: comes?.time || '', once: !!comes?.once, routine: (client.plan && client.plan[iso]) || '',
+    mark: client.visits?.[iso] || '', answer: client.answers?.[iso] || '' }
+  // A marked day is known whatever the plan or a pause say; `came` and `auto` stand for a workout.
+  if (trained || base.mark === 'came' || base.mark === 'auto') return { ...base, state: comes && !away ? 'done' : 'extra' }
+  if (base.mark) return { ...base, state: 'missed' }
   if (away) return null
   if (!comes) {
     const usual = client.dates?.[iso] === null && iso >= today ? expectedOn({ schedule: client.schedule }, iso) : null
@@ -78,7 +81,7 @@ export function sessionOn(client, iso, today) {
 const byTime = (a, b) => (a.time || '99:99').localeCompare(b.time || '99:99') || a.name.localeCompare(b.name, 'ru')
 export const sessionsOn = (clients, iso, today) => (clients || []).map(c => sessionOn(c, iso, today)).filter(Boolean).sort(byTime)
 /** Who would have come that day but is on pause. */
-export const awayClients = (clients, iso, today) => (clients || []).filter(c => awayOn(c, iso, today) && expectedOn(c, iso) && !c.trained?.includes(iso))
+export const awayClients = (clients, iso, today) => (clients || []).filter(c => awayOn(c, iso, today) && expectedOn(c, iso) && !c.trained?.includes(iso) && !c.visits?.[iso])
 /** Whether anybody has a day at all: the calendar explains itself while nobody has. */
 export const anyPlan = clients => (clients || []).some(c => c.schedule?.days?.length || Object.values(c.dates || {}).some(v => typeof v === 'string'))
 

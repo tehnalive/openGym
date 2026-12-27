@@ -19,6 +19,7 @@ import { confirmSheet } from '../../sheets.jsx'
 import ProfileAvatar from '../ProfileAvatar.jsx'
 import ClientLifecycle from './TrainerLifecycle.jsx'
 import { ComplianceBlock } from './TrainerCompliance.jsx'
+import { PassCard } from './PassSheet.jsx'
 import { scheduleSheet } from './TrainerSchedule.jsx'
 
 const nameOf = e => (EXIDX[e.id] ? exerciseNameFor(EXIDX[e.id]) : (e.n || e.id || 'Упражнение'))
@@ -159,6 +160,7 @@ export default function TrainerClient() {
     </>}
     {res && settings && <ClientSettings res={res} linkId={linkId} onDone={back} onPause={refresh} />}
     {res && !settings && <>
+      <PassCard linkId={linkId} />
       <ComplianceBlock compliance={res.compliance} onSchedule={planSheet} />
       {tabs.length > 1 && <Segmented className="seg-range" value={tab} onChange={setTab} options={tabs.map(s => ({ value: s.key, label: s.short }))} />}
       <div style={{ height: 10 }} />

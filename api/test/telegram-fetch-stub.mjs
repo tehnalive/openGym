@@ -11,7 +11,7 @@ globalThis.fetch = async (input, init) => {
   if (log) {
     let body = {};
     try { body = JSON.parse(init && typeof init.body === 'string' ? init.body : '{}'); } catch { /* a form: no text to record */ }
-    fs.appendFileSync(log, JSON.stringify({ method: url.split('/').pop(), chat_id: body.chat_id, text: body.text }) + '\n');
+    fs.appendFileSync(log, JSON.stringify({ method: url.split('/').pop(), chat_id: body.chat_id, text: body.text, reply_markup: body.reply_markup }) + '\n');
   }
   return new Response(JSON.stringify({ ok: true, result: {} }), { status: 200, headers: { 'Content-Type': 'application/json' } });
 };
