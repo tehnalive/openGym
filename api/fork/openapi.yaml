@@ -1,0 +1,1672 @@
+# The routes «Жимолость» adds to openGym's API: hand-written OpenAPI 3.1, the same way as ../openapi.yaml, which stays
+# upstream's own file. Every route of telegram-routes.js, share-routes.js and trainer-routes.js is documented here:
+# api/test/fork-routes.test.js compares the two. The shared answers at the end are copied from ../openapi.yaml.
+#
+# What the fork adds to two of openGym's own answers: GET /api/config carries `telegram_login: true` when Telegram
+# sign-in is set up, and a signed-in user (`SessionUser`) may carry `avatarUrl` (the Telegram picture) and
+# `trainer: true` (the trainer role is on).
+openapi: 3.1.0
+
+info:
+  title: Жимолость API, the routes beside openGym's
+  version: 1.0.0
+  license:
+    name: AGPL-3.0-or-later
+    identifier: AGPL-3.0-or-later
+
+paths:
+  /api/telegram/login:
+    post:
+      tags: [auth]
+      operationId: telegramLogin
+      summary: Sign in with Telegram Mini App data
+      description: |
+        Signs in (or creates) the profile bound to the Telegram account in the signed `initData`
+        string the Mini App was launched with. The server verifies the HMAC with the bot token and
+        rejects data older than five minutes. Names, usernames and `initDataUnsafe` never link or
+        grant anything. Answers 403 `telegram-unavailable` when Telegram sign-in is not configured
+        (no valid `TELEGRAM_BOT_TOKEN`, or a malformed `TELEGRAM_ALLOWED_IDS`), which is a server
+        setting and not a refusal of the account.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [initData]
+              properties:
+                initData: { type: string, description: 'The raw `Telegram.WebApp.initData` string.' }
+      responses:
+        '200':
+          description: Signed in; the session cookie is set.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: '#/components/schemas/SessionUser' }
+        '401':
+          description: The `initData` was missing, forged or expired (`telegram-auth`).
+        '403':
+          description: |
+            Sign-in is unavailable on this server (`telegram-unavailable`), the account is not on the
+            allowlist (`telegram-forbidden`), sign-up needs an allowlist entry (`invite`), or the
+            account is disabled (`disabled`).
+
+  /api/telegram/notifications:
+    get:
+      tags: [auth]
+      operationId: getTelegramNotifications
+      summary: Telegram notification preferences
+      description: The signed-in Telegram account's opt-in settings for workout and weekly messages.
+      responses:
+        '200':
+          description: The stored preferences.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  preferences:
+                    type: object
+                    properties:
+                      workoutUpdates: { type: boolean }
+                      weeklySummary: { type: boolean }
+                      timezone: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: Telegram notifications are unavailable for this account or server.
+    put:
+      tags: [auth]
+      operationId: setTelegramNotifications
+      summary: Change Telegram notification preferences
+      description: Stores the preferences on the Telegram-bound account, never on a caller-supplied chat id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [workoutUpdates, weeklySummary, timezone]
+              properties:
+                workoutUpdates: { type: boolean }
+                weeklySummary: { type: boolean }
+                timezone: { type: string, description: 'An IANA time zone, e.g. Asia/Almaty.' }
+      responses:
+        '200':
+          description: The saved preferences.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  preferences: { type: object }
+        '400':
+          description: The preferences are not valid.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: Telegram notifications are unavailable for this account or server.
+
+  /api/shares:
+    post:
+      tags: [data]
+      operationId: createShare
+      summary: Share a training plan by link
+      description: |
+        Stores a plan bundle (`buildPlanBundle` in the app) and returns a Telegram Mini App link
+        `https://t.me/<bot>/<app>?startapp=p_<id>` (`TELEGRAM_BOT_USERNAME`,
+        `TELEGRAM_MINI_APP_SHORT_NAME`; an empty short name gives the bot's main Mini App link).
+        Only the shape is checked here (`opengym_plan: 1`, at least one routine with one exercise,
+        at most 50 routines, 600 exercises and 200 KB); the recipient's app runs the full parser.
+        Anyone signed in who holds the id can read the plan. A link does not expire unless the
+        operator sets `SHARE_TTL_DAYS`; the author can still revoke it (`DELETE`). Sending the
+        same plan again returns the existing link. At most `SHARE_MAX_PER_USER` (default 100)
+        links per profile and 10 new ones an hour.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [bundle]
+              properties:
+                bundle: { type: object, description: 'A plan file: `opengym_plan`, `name`, `unit`, `week`, `routines`, `customEx`.' }
+      responses:
+        '200':
+          description: The link was created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, pattern: '^[A-Za-z0-9_-]{8,32}$' }
+                  link: { type: string }
+                  created: { type: string, format: date-time }
+                  expires: { type: string, format: date-time, nullable: true, description: 'Null when links do not expire.' }
+        '400':
+          description: 'Not a plan, empty or too large (`code: share-invalid`).'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '409':
+          description: 'The profile already has the maximum number of live links (`code: share-limit`).'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/shares/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The id after `p_` in the link.
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,32}$' }
+    get:
+      tags: [data]
+      operationId: getShare
+      summary: Read a shared plan
+      description: |
+        The plan and who sent it, for any signed-in profile. The author is the display name only,
+        never a Telegram id. `opens` (how many times someone else read it) is given to the author
+        only. A revoked, expired or unknown id is the same `404` with `code: share-gone`.
+      responses:
+        '200':
+          description: The shared plan.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string }
+                  author: { type: string }
+                  created: { type: string, format: date-time }
+                  expires: { type: string, format: date-time, nullable: true }
+                  mine: { type: boolean }
+                  opens: { type: integer, description: 'Only when `mine` is true.' }
+                  bundle: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: 'Revoked, expired or unknown (`code: share-gone`).'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    delete:
+      tags: [data]
+      operationId: revokeShare
+      summary: Revoke a shared plan
+      description: Deletes the stored plan; the link stops working at once. Only the author can.
+      responses:
+        '200':
+          description: Revoked.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: The caller is not the author.
+        '404':
+          description: 'Already revoked, expired or unknown (`code: share-gone`).'
+
+  /api/trainer/me:
+    get:
+      tags: [data]
+      operationId: getTrainerMe
+      summary: My trainer role and my trainer
+      description: |
+        Trainer mode (TG14, stage 1). Every `/api/trainer/*` route needs a profile made through
+        Telegram (`403 telegram-required` otherwise). Answers whether the caller is a trainer (with the
+        open invitations and the number of clients) and who their own trainer is, if any: the
+        trainer's display name only, never a Telegram id or handle.
+      responses:
+        '200':
+          description: The caller's trainer state.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  consentVersion: { type: integer }
+                  trainer:
+                    type: object
+                    properties:
+                      enabled: { type: boolean }
+                      limit: { type: integer, description: 'Active clients a trainer may have (5).' }
+                      clients: { type: integer, description: 'Active clients (the ones that take a place).' }
+                      archived: { type: integer, description: 'Archived clients (they take no place).' }
+                      since: { type: string, format: date-time, nullable: true }
+                      invites: { type: array, items: { type: object, properties: { id: { type: string }, label: { type: string }, created: { type: string }, expires: { type: string } } } }
+                  asClient:
+                    type: object
+                    nullable: true
+                    properties:
+                      linkId: { type: string }
+                      coachName: { type: string }
+                      grants: { $ref: '#/components/schemas/TrainerGrants' }
+                      consentAt: { type: string, format: date-time }
+                      status:
+                        type: string
+                        enum: [active, archived]
+                        description: 'An archived link still stands: the trainer cannot read anything, and no other trainer can take the client until the client ends it.'
+                      pause:
+                        type: object
+                        description: 'Only while the trainer has the client on pause. The trainer''s reason is not shown to the client.'
+                        properties:
+                          until: { type: string, nullable: true, description: 'Last paused day, YYYY-MM-DD; null is no end.' }
+                      offers:
+                        type: array
+                        description: 'Open offers from the trainer (TRAINER_MODE.md section 17), at most 5, by name only: the routines come with `GET /api/trainer/offers/{id}`. Empty while the link is archived: archiving withdraws them (section 14).'
+                        items: { $ref: '#/components/schemas/TrainerOfferSummary' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: 'Not a Telegram profile (`code: telegram-required`).'
+    put:
+      tags: [data]
+      operationId: setTrainerRole
+      summary: Turn the trainer role on or off
+      description: |
+        `{ enabled: true, ageConfirmed: true }` turns it on; without `ageConfirmed: true` the answer is
+        `400 age-required`, and the time of the confirmation is stored. `{ enabled: false }` turns it
+        off, revokes the open invitations, ends the archived clients with Telegram, and is refused with
+        `409 has-clients` while a client link is active or a client without Telegram is in the archive.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+                ageConfirmed: { type: boolean }
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  enabled: { type: boolean }
+        '400':
+          description: '`age-required` or `bad-request`.'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: 'Not a Telegram profile (`telegram-required`).'
+        '409':
+          description: 'Active clients remain (`has-clients`).'
+
+  /api/trainer/invites:
+    get:
+      tags: [data]
+      operationId: listTrainerInvites
+      summary: My open client invitations
+      description: Open invitations of the calling trainer, without their tokens (a token is shown once, in the link).
+      responses:
+        '200':
+          description: The open invitations.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  invites: { type: array, items: { type: object, properties: { id: { type: string }, label: { type: string }, created: { type: string }, expires: { type: string } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: 'Not a trainer (`not-trainer`) or not a Telegram profile.'
+    post:
+      tags: [data]
+      operationId: createTrainerInvite
+      summary: Invite a client by link
+      description: |
+        Returns a one-time Telegram Mini App link `https://t.me/<bot>/<app>?startapp=t_<token>`
+        (`TELEGRAM_BOT_USERNAME`, `TELEGRAM_MINI_APP_SHORT_NAME`, as for shared plans). The token is
+        128 bits, stored only as a hash, valid for `days` (1, 7 or 30; default 7) and burns when a
+        client accepts it. Refused with `409 client-limit` (message: "Сейчас доступно 5 подопечных,
+        позже появится возможность добавить больше") while the trainer has 5 active clients, with
+        `409 invite-limit` at 20 open invitations. At most 10 new invitations an hour.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                days: { type: integer, enum: [1, 7, 30] }
+                label: { type: string, maxLength: 60, description: 'A note for the trainer only.' }
+      responses:
+        '200':
+          description: The invitation.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string }
+                  link: { type: string }
+                  label: { type: string }
+                  created: { type: string, format: date-time }
+                  expires: { type: string, format: date-time }
+        '400':
+          description: '`days-invalid` or `bad-request`.'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: 'Not a trainer (`not-trainer`) or not a Telegram profile.'
+        '409':
+          description: '`client-limit` or `invite-limit`.'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/trainer/invites/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The invitation id from the list (not the token).
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,32}$' }
+    delete:
+      tags: [data]
+      operationId: revokeTrainerInvite
+      summary: Revoke an invitation
+      description: The link stops working at once. Only the trainer who made it can; an accepted one answers `409 invite-used`.
+      responses:
+        '200':
+          description: Revoked.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Ok' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: 'Unknown, or not the caller''s (`invite-gone`).'
+        '409':
+          description: 'Already accepted (`invite-used`).'
+
+  /api/trainer/invites/preview:
+    get:
+      tags: [data]
+      operationId: previewTrainerInvite
+      summary: What an invitation asks, for the consent screen
+      description: |
+        `?t=t_<token>`. Gives the trainer's display name and the sections that can be opened. A wrong or
+        revoked token is `404 invite-gone`; used `410 invite-used`; expired `410 invite-expired`; the
+        trainer's own link `409 self-invite`; a caller who already has a trainer `409 has-trainer`; a
+        trainer with no free place `409 coach-full`. 20 tries per ten minutes per profile.
+      parameters:
+        - name: t
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: The invitation can be accepted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  coachName: { type: string }
+                  grants: { type: array, items: { type: string, enum: [history, measures, stats] } }
+                  consentVersion: { type: integer }
+                  expires: { type: string, format: date-time }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: '`invite-gone`.'
+        '409':
+          description: '`self-invite`, `has-trainer` or `coach-full`.'
+        '410':
+          description: '`invite-used` or `invite-expired`.'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/trainer/invites/accept:
+    post:
+      tags: [data]
+      operationId: acceptTrainerInvite
+      summary: Accept an invitation and choose what to open
+      description: |
+        Needs `ageConfirmed: true` (`400 age-required`) and at least one of `grants.history`,
+        `grants.measures`, `grants.stats` (`400 grants-required`); `stats` needs `history`
+        (`400 grants-invalid`). Photos and the AI coach chat cannot be opened. The time of consent and the
+        consent text version are stored. The token burns once; the refusals are those of the preview.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, ageConfirmed, grants]
+              properties:
+                token: { type: string }
+                ageConfirmed: { type: boolean }
+                grants: { $ref: '#/components/schemas/TrainerGrants' }
+      responses:
+        '200':
+          description: The link is active.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  linkId: { type: string }
+                  coachName: { type: string }
+                  grants: { $ref: '#/components/schemas/TrainerGrants' }
+        '400':
+          description: '`age-required`, `grants-required` or `grants-invalid`.'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: '`invite-gone`.'
+        '409':
+          description: '`self-invite`, `has-trainer` or `coach-full`.'
+        '410':
+          description: '`invite-used` or `invite-expired`.'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/trainer/clients:
+    get:
+      tags: [data]
+      operationId: listTrainerClients
+      summary: My clients
+      description: |
+        The calling trainer's active clients with a one-line summary of what they opened (and `pause` while
+        the client is on pause), and the archived ones: names only, no data. Names are display names; no ids
+        but the link id. `compliance` is how the client keeps to the schedule over 7, 30 and 90 days (see
+        `TrainerCompliance`): present for every active client, an object only when the client opened the history
+        (and always for a client without Telegram), else `null`. The trainer's screens only: the client never gets it.
+      responses:
+        '200':
+          description: The clients.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  limit: { type: integer }
+                  clients:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        linkId: { type: string }
+                        name: { type: string }
+                        since: { type: string, format: date-time }
+                        grants: { $ref: '#/components/schemas/TrainerGrants' }
+                        workouts: { type: integer, description: 'Only with the history or stats grant.' }
+                        lastWorkout: { type: string, nullable: true }
+                        pause: { $ref: '#/components/schemas/TrainerPause' }
+                        schedule: { type: object, nullable: true }
+                        compliance: { $ref: '#/components/schemas/TrainerCompliance' }
+                  archived:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        linkId: { type: string }
+                        name: { type: string }
+                        managed: { type: boolean }
+                        archivedAt: { type: string, format: date-time, nullable: true }
+                        archivedOn: { type: string, nullable: true, description: 'The day of the archive in the trainer''s time zone, YYYY-MM-DD.' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: 'Not a trainer (`not-trainer`) or not a Telegram profile.'
+
+  /api/trainer/clients/{id}/doc:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The link id of a client who signed in with Telegram.
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,32}$' }
+    get:
+      tags: [data]
+      operationId: getTrainerClientDocument
+      summary: A Telegram client's document, as the app reads it, read only
+      description: |
+        What `GET /api/data` answers for the client, built from what the client opened (the same whitelist as
+        `/api/trainer/clients/{id}/data`) with everything else empty, for the ordinary app opened read only in the
+        client's name. There is no write for this document. `rev` is the real revision. Only the trainer of an
+        active link; anything else answers `404 client-gone`.
+      responses:
+        '200':
+          description: The document, its revision, and the grants.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  state: { type: object }
+                  rev: { type: integer }
+                  name: { type: string }
+                  compliance: { $ref: '#/components/schemas/TrainerCompliance' }
+                  grants:
+                    type: object
+                    properties:
+                      history: { type: boolean }
+                      measures: { type: boolean }
+                      stats: { type: boolean }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: 'Not the caller''s active client (`client-gone`).'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/trainer/clients/{id}/doc/rev:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The link id of a client who signed in with Telegram.
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,32}$' }
+    get:
+      tags: [data]
+      operationId: getTrainerClientRevision
+      summary: The real revision of a Telegram client's document
+      description: Just the revision, as `GET /api/data/rev` for the client itself; for the app's poll in read only mode. It carries the plan compliance too (as in the document answer), so the tiles follow the diary.
+      responses:
+        '200':
+          description: The revision.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rev: { type: integer }
+                  wid: { type: string }
+                  compliance: { $ref: '#/components/schemas/TrainerCompliance' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: 'Not the caller''s active client (`client-gone`).'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/trainer/clients/{id}/data:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The link id from the client list.
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,32}$' }
+    get:
+      tags: [data]
+      operationId: getTrainerClientData
+      summary: Read a client's data (read only)
+      description: |
+        The part of the client's document that the client opened: `history` or `stats` give workouts and
+        custom exercises, `measures` gives body weight and measurements. Never photos, the AI coach, settings
+        or any id of the client. The link, its grants and the trainer role are checked on every call, so
+        an ended link answers `404 client-gone` at once; so does another trainer's link id. 30 reads a
+        minute per trainer.
+      responses:
+        '200':
+          description: The client's data.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  linkId: { type: string }
+                  name: { type: string }
+                  since: { type: string, format: date-time }
+                  grants: { $ref: '#/components/schemas/TrainerGrants' }
+                  schedule: { type: object, nullable: true }
+                  pause: { $ref: '#/components/schemas/TrainerPause' }
+                  compliance: { $ref: '#/components/schemas/TrainerCompliance' }
+                  data: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: 'Not a trainer (`not-trainer`) or not a Telegram profile.'
+        '404':
+          description: 'No such active link for the caller (`client-gone`).'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: 'The client''s file cannot be read (`unreadable`).'
+
+  /api/trainer/managed:
+    post:
+      tags: [data]
+      operationId: createManagedClient
+      summary: Add a client without Telegram
+      description: |
+        TG14, managed clients. Creates a profile the trainer keeps the diary for: it has no Telegram id, no
+        passkey and no password, and no session can ever be issued for it. It counts towards the 5 client
+        limit. `ageConfirmed` must be true (the client is 18+ and agrees that the trainer keeps the diary).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, ageConfirmed]
+              properties:
+                name: { type: string, maxLength: 40 }
+                note: { type: string, maxLength: 200 }
+                unit: { type: string, enum: [kg, lb] }
+                ageConfirmed: { type: boolean }
+      responses:
+        '200':
+          description: Created.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  linkId: { type: string }
+                  name: { type: string }
+                  note: { type: string }
+        '400':
+          description: '`name-required`, `age-required` or `bad-request`.'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: 'Not a trainer (`not-trainer`) or not a Telegram profile.'
+        '409':
+          description: 'The 5 client limit is reached (`client-limit`).'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/trainer/managed/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The link id of a managed client.
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,32}$' }
+    get:
+      tags: [data]
+      operationId: getManagedClient
+      summary: Read a managed client's diary
+      description: |
+        The diary without bookkeeping or media, and its revision. Only the trainer who owns the client;
+        another trainer's, a Telegram client's, an ended and an unknown id all answer `404 client-gone`.
+      responses:
+        '200':
+          description: The diary.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  linkId: { type: string }
+                  name: { type: string }
+                  note: { type: string }
+                  managed: { type: boolean }
+                  schedule: { type: object, nullable: true }
+                  pause: { $ref: '#/components/schemas/TrainerPause' }
+                  compliance: { $ref: '#/components/schemas/TrainerCompliance' }
+                  rev: { type: integer }
+                  data: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: 'Not the caller''s managed client (`client-gone`).'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '503':
+          description: 'The file cannot be read (`unreadable`).'
+    delete:
+      tags: [data]
+      operationId: deleteManagedClient
+      summary: Delete a managed client and the diary
+      description: 'Erases the profile and its diary for good, as deleting an account does. Needs `{ "confirm": true }`. Works on an archived client too.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm]
+              properties:
+                confirm: { type: boolean }
+      responses:
+        '200':
+          description: Deleted.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Ok' }
+        '400':
+          description: '`confirm-required`.'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: 'Not the caller''s managed client (`client-gone`).'
+
+  /api/trainer/managed/{id}/ops:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The link id of a managed client.
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,32}$' }
+    post:
+      tags: [data]
+      operationId: changeManagedClient
+      summary: Change a managed client's diary
+      description: |
+        Up to 20 operations, all or none: `workout.save` (`workout`), `workout.delete` (`id`),
+        `bodyweight.set` (`d`, `w`), `bodyweight.delete` (`d`), `measurement.set` (`d`, `values`),
+        `measurement.delete` (`d`). Written with the revision rules of `PUT /api/data`; a stale `baseRev`
+        answers `409 conflict` with the current diary. 60 writes a minute per trainer.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ops]
+              properties:
+                baseRev: { type: integer }
+                ops: { type: array, maxItems: 20, items: { type: object } }
+      responses:
+        '200':
+          description: Written; the new diary comes back.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  rev: { type: integer }
+                  data: { type: object }
+        '400':
+          description: 'An operation was refused (`op-invalid`, `workout-invalid`, `ops-too-many`, `doc-too-big`...).'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: 'Not the caller''s managed client (`client-gone`).'
+        '409':
+          description: '`conflict`: the diary changed since `baseRev`.'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/trainer/managed/{id}/export:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The link id of a managed client.
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,32}$' }
+    get:
+      tags: [data]
+      operationId: exportManagedClient
+      summary: Export a managed client's diary
+      description: The diary as one JSON document the trainer can save and hand to the client. Works on an archived client too.
+      responses:
+        '200':
+          description: The export.
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: 'Not the caller''s managed client (`client-gone`).'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/trainer/managed/{id}/data:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The link id of a managed client.
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,32}$' }
+    get:
+      tags: [data]
+      operationId: getManagedClientDocument
+      summary: Read a managed client's whole document
+      description: |
+        What `GET /api/data` answers for the client itself, for the ordinary app opened in the client's name.
+        Photos, videos and the client's personal keys are left out. Only the trainer who owns the client;
+        anything else answers `404 client-gone`.
+      responses:
+        '200':
+          description: The document and its revision.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  state: { type: object }
+                  rev: { type: integer }
+                  name: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: 'Not the caller''s managed client (`client-gone`).'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    put:
+      tags: [data]
+      operationId: putManagedClientDocument
+      summary: Push a managed client's whole document
+      description: |
+        The write behind `PUT /api/data` (same revisions, stamps and `409` with the current document), with
+        the same checks on the body. Media and personal keys are dropped before it is stored.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [state]
+              properties:
+                state: { type: object }
+                baseRev: { type: integer }
+                baseWid: { type: string }
+                stamped: { type: boolean }
+      responses:
+        '200':
+          description: Stored.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  rev: { type: integer }
+                  wid: { type: string }
+                  ts: { type: [integer, 'null'] }
+        '400':
+          description: The body is not a document.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: 'Not the caller''s managed client (`client-gone`).'
+        '409':
+          description: The document moved since `baseRev`; the current one is in the answer.
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/trainer/managed/{id}/data/rev:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The link id of a managed client.
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,32}$' }
+    get:
+      tags: [data]
+      operationId: getManagedClientRevision
+      summary: A managed client's revision
+      description: Just the revision, as `GET /api/data/rev` for the client itself.
+      responses:
+        '200':
+          description: The revision.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  rev: { type: integer }
+                  wid: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: 'Not the caller''s managed client (`client-gone`).'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/trainer/templates:
+    get:
+      tags: [data]
+      operationId: listTrainerTemplates
+      summary: My templates
+      description: |
+        Trainer templates (TG14, TRAINER_MODE.md section 17): a snapshot of the trainer's routines, kept in
+        `DATA_DIR/trainer-templates-<uid>.json` and removed with the account. Only the trainer's own; every route
+        here is `403 not-trainer` before the role is turned on.
+      responses:
+        '200':
+          description: One row per template.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  limit: { type: integer, description: 'Templates a trainer may keep (50).' }
+                  templates:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                        note: { type: string }
+                        unit: { type: string, enum: [kg, lb] }
+                        routineCount: { type: integer }
+                        routineNames: { type: array, items: { type: string } }
+                        exerciseCount: { type: integer }
+                        updatedAt: { type: string, format: date-time }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503':
+          description: '`unreadable`: the templates file or the diary cannot be read now; nothing is overwritten.'
+        '403':
+          description: 'Not a Telegram profile (`telegram-required`) or not a trainer (`not-trainer`).'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    post:
+      tags: [data]
+      operationId: createTrainerTemplate
+      summary: Save routines as a template
+      description: |
+        The app sends the trainer's own routines (and the custom exercises they use). The server drops bookkeeping
+        (`_ts`, `_f`, `_u`, `by`, `via`) and media, keeps only the custom exercises a routine uses. At most 50
+        templates, 20 routines in one, 200 KB each.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, routines]
+              properties:
+                name: { type: string, maxLength: 60 }
+                note: { type: string, maxLength: 300 }
+                unit: { type: string, enum: [kg, lb] }
+                routines: { type: array, minItems: 1, maxItems: 20, items: { type: object } }
+                customEx: { type: array, items: { type: object } }
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  template: { type: object }
+                  dropped: { type: integer, description: 'Exercises left out because they point at a custom exercise that is gone.' }
+        '400':
+          description: '`name-required`, `routines-required`, `too-many-routines`, `routine-invalid`, `custom-invalid`, `bad-request`.'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503':
+          description: '`unreadable`: the templates file or the diary cannot be read now; nothing is overwritten.'
+        '403':
+          description: '`telegram-required` or `not-trainer`.'
+        '409':
+          description: '`templates-limit`.'
+        '413':
+          description: '`template-too-big`.'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/trainer/templates/from-client/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The link id of a managed client.
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,32}$' }
+    post:
+      tags: [data]
+      operationId: createTrainerTemplateFromClient
+      summary: Save routines of a client without Telegram as a template
+      description: |
+        The server reads the routines named by `routineIds` from the managed client's diary. A client who signed in
+        with Telegram does not give routines to the trainer: `403 client-private`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, routineIds]
+              properties:
+                name: { type: string, maxLength: 60 }
+                note: { type: string, maxLength: 300 }
+                routineIds: { type: array, minItems: 1, maxItems: 20, items: { type: string } }
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  template: { type: object }
+                  dropped: { type: integer, description: 'Exercises left out because they point at a custom exercise that is gone. Notes are not taken into the template.' }
+        '400':
+          description: 'As for `POST /api/trainer/templates`, and `routines-required`.'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '503':
+          description: '`unreadable`: the templates file or the diary cannot be read now; nothing is overwritten.'
+        '403':
+          description: '`client-private` (a Telegram client), `not-trainer`.'
+        '404':
+          description: '`client-gone` or `routine-gone`.'
+        '409':
+          description: '`templates-limit`.'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/trainer/templates/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,32}$' }
+    get:
+      tags: [data]
+      operationId: getTrainerTemplate
+      summary: One template with its routines
+      responses:
+        '200':
+          description: The template.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  template: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`telegram-required` or `not-trainer`.'
+        '503':
+          description: '`unreadable`: the templates file or the diary cannot be read now; nothing is overwritten.'
+        '404':
+          description: 'Not the caller''s template (`template-gone`).'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    put:
+      tags: [data]
+      operationId: changeTrainerTemplate
+      summary: Rename a template, change its note or its set of routines
+      description: |
+        `name`, `note`, and `routineIds`: the routines that stay, in the order wanted (a subset of what the template
+        holds; at least one). A template is not extended: make a new one.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 60 }
+                note: { type: string, maxLength: 300 }
+                routineIds: { type: array, minItems: 1, items: { type: string } }
+      responses:
+        '200':
+          description: Saved.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  template: { type: object }
+        '400':
+          description: '`name-required`, `routines-required`, `routine-gone`, `bad-request`.'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`telegram-required` or `not-trainer`.'
+        '503':
+          description: '`unreadable`: the templates file or the diary cannot be read now; nothing is overwritten.'
+        '404':
+          description: '`template-gone`.'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    delete:
+      tags: [data]
+      operationId: deleteTrainerTemplate
+      summary: Delete a template
+      description: Copies already handed to clients stay where they are.
+      responses:
+        '200':
+          description: Deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`telegram-required` or `not-trainer`.'
+        '503':
+          description: '`unreadable`: the templates file or the diary cannot be read now; nothing is overwritten.'
+        '404':
+          description: '`template-gone`.'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/trainer/templates/{id}/assign:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,32}$' }
+    post:
+      tags: [data]
+      operationId: assignTrainerTemplate
+      summary: Hand a template to clients
+      description: |
+        Per link, an independent copy (no link to the template afterwards):
+        - a client without Telegram: the routines are added to the diary through the same write as `PUT /api/data`
+          (new ids, `fromTemplate`, a free name: «Тяни (2)» when «Тяни» exists, missing custom exercises added under
+          new ids, weights converted to the diary's unit). Nothing of the diary is replaced; assigning again adds
+          another copy. Result `added`.
+        - a client who signed in with Telegram: nothing of their document is written. An offer (at most 5 open per
+          link, 60 KB each) is put on the link; the client's app adds it itself. Result `offered`.
+        A result `error` carries `code`: `client-gone`, `unreadable`, `doc-too-big`, `offer-too-big`, `write-failed`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [linkIds]
+              properties:
+                linkIds: { type: array, minItems: 1, maxItems: 20, items: { type: string } }
+                requestId: { type: string, pattern: '^[A-Za-z0-9_-]{8,64}$', description: 'A key the app makes once per opened sheet. The same key again on the same link answers what it answered, with nothing written; the link keeps the last 20 results for 24 hours. An `error` result is not kept, so a retry of what failed does try again.' }
+      responses:
+        '200':
+          description: One result per link.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  results:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        linkId: { type: string }
+                        result: { type: string, enum: [added, offered, error] }
+                        code: { type: string }
+        '400':
+          description: '`links-required`.'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`telegram-required` or `not-trainer`.'
+        '503':
+          description: '`unreadable`: the templates file or the diary cannot be read now; nothing is overwritten.'
+        '404':
+          description: '`template-gone`.'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/trainer/managed/{id}/routines:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The link id of a managed client.
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,32}$' }
+    get:
+      tags: [data]
+      operationId: listManagedClientRoutines
+      summary: The routines of a client without Telegram (names)
+      description: |
+        For choosing what to save as a template or copy to other clients. Ids, names and the number of exercises only.
+        A client who signed in with Telegram does not give routines to the trainer: this answers `404 client-gone` for such a link.
+      responses:
+        '200':
+          description: The routines.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  routines:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        name: { type: string }
+                        exerciseCount: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`telegram-required` or `not-trainer`.'
+        '503':
+          description: '`unreadable`: the templates file or the diary cannot be read now; nothing is overwritten.'
+        '404':
+          description: 'Not the caller''s managed client (`client-gone`).'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/trainer/managed/{id}/routines/copy:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The link id of the managed client the routines are taken from.
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,32}$' }
+    post:
+      tags: [data]
+      operationId: copyManagedClientRoutines
+      summary: Copy routines of a client without Telegram to other clients
+      description: |
+        The source is only a client without Telegram (a Telegram client's routines are never read). The recipients are
+        handled as in `POST /api/trainer/templates/{id}/assign`; the source itself answers `error: same-client`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [routineIds, toLinkIds]
+              properties:
+                routineIds: { type: array, minItems: 1, maxItems: 20, items: { type: string } }
+                toLinkIds: { type: array, minItems: 1, maxItems: 20, items: { type: string } }
+                requestId: { type: string, pattern: '^[A-Za-z0-9_-]{8,64}$', description: 'As for assigning a template.' }
+      responses:
+        '200':
+          description: One result per recipient, as for assigning a template.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  results: { type: array, items: { type: object } }
+                  dropped: { type: integer, description: 'Exercises left out because they point at a custom exercise that is gone. Notes of routines and exercises are not copied.' }
+        '400':
+          description: '`links-required`, `routines-required`.'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: '`telegram-required` or `not-trainer`.'
+        '503':
+          description: '`unreadable`: the templates file or the diary cannot be read now; nothing is overwritten.'
+        '404':
+          description: '`client-gone` or `routine-gone`.'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/trainer/offers/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,32}$' }
+    get:
+      tags: [data]
+      operationId: getTrainerOffer
+      summary: One offer with its routines
+      description: For the client of the link the offer is on, while the link is active. The app reads it before showing the offer.
+      responses:
+        '200':
+          description: The offer.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  offer: { $ref: '#/components/schemas/TrainerOffer' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: 'Not a Telegram profile (`telegram-required`).'
+        '404':
+          description: '`offer-gone`: not an offer on the caller''s active link.'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/trainer/offers/{id}/accept:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,32}$' }
+    post:
+      tags: [data]
+      operationId: acceptTrainerOffer
+      summary: Take an offer off the list (the app adds the routines itself)
+      description: |
+        For the client of an active link. The server writes nothing to the client's document: it removes the offer,
+        writes an audit line and answers with the offer, so the app adds exactly that to its own diary. The app adds
+        the routines first (marked `fromOffer`) and calls this afterwards; calling it again answers `404 offer-gone`.
+      responses:
+        '200':
+          description: The offer.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  offer: { $ref: '#/components/schemas/TrainerOffer' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: '`offer-gone`: not an offer on the caller''s link, or already taken.'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/trainer/offers/{id}/decline:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,32}$' }
+    post:
+      tags: [data]
+      operationId: declineTrainerOffer
+      summary: Decline an offer
+      responses:
+        '200':
+          description: Removed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: '`offer-gone`.'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/trainer/links/{id}/schedule:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The link id.
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,32}$' }
+    put:
+      tags: [data]
+      operationId: setTrainerSchedule
+      summary: Set the days a client comes
+      description: |
+        The trainer's own plan for one client: the ISO weekdays (1 = Monday .. 7 = Sunday), an optional time of
+        day, and whether the bot reminds the trainer that morning. `tz` is the trainer's time zone, kept for the
+        reminders. Only the trainer of an active link; anything else answers `404 link-gone`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [days]
+              properties:
+                days: { type: array, items: { type: integer, minimum: 1, maximum: 7 } }
+                time: { type: string, description: 'HH:MM or empty' }
+                remind: { type: boolean }
+                tz: { type: string }
+      responses:
+        '200':
+          description: The schedule as stored.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  schedule:
+                    type: object
+                    properties:
+                      days: { type: array, items: { type: integer } }
+                      time: { type: string }
+                      remind: { type: boolean }
+        '400':
+          description: The days or the time are not valid.
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: 'Not the caller''s active link (`link-gone`).'
+
+  /api/trainer/links/{id}/pause:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The link id.
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,32}$' }
+    put:
+      tags: [data]
+      operationId: pauseTrainerClient
+      summary: Put a client on pause
+      description: |
+        The client is on leave or injured: the place and the access stay, the trainer is not reminded, and the
+        days do not count against the client's plan. `until` is the last paused day (today to 365 days ahead) or
+        null for no end; the key must be sent. A pause whose last day has passed is over, read lazily. Sending it
+        again changes the end. The periods are kept on the link (`pauses`, the last 50) for the plan statistics.
+        Only the trainer of an active link; anything else answers `404 link-gone`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [until]
+              properties:
+                until: { type: string, nullable: true, description: 'YYYY-MM-DD or null.' }
+                reason: { type: string, maxLength: 80, description: 'Optional, e.g. "Отпуск" or "Травма".' }
+                tz: { type: string, description: 'The trainer''s time zone, kept for the days and the reminders (as for the schedule).' }
+      responses:
+        '200':
+          description: The pause as stored.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pause: { $ref: '#/components/schemas/TrainerPause' }
+        '400':
+          description: '`bad-request`, `until-invalid` (also for a date that is not on the calendar), `until-past` or `until-far`.'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: 'Not the caller''s active link (`link-gone`).'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+    delete:
+      tags: [data]
+      operationId: resumeTrainerClient
+      summary: Take a client off pause
+      description: The client is expected again from today. Taking off a pause that is not there is not an error. The body may carry `tz`.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tz: { type: string, description: 'The trainer''s time zone, so "today" is the trainer''s day.' }
+      responses:
+        '200':
+          description: Off pause.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  pause: { type: object, nullable: true }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: 'Not the caller''s active link (`link-gone`).'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/trainer/links/{id}/archive:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The link id.
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,32}$' }
+    post:
+      tags: [data]
+      operationId: archiveTrainerClient
+      summary: Move a client to the archive
+      description: |
+        Frees the place (an archived client is not counted in the limit of five) and closes the trainer's access:
+        every client route answers `404 client-gone` until the client is restored. The client's data is kept. A
+        pause is lifted. A client with Telegram sees the link as archived and can end it; a client without Telegram
+        keeps only the export and the delete, and is told by the bot. At most 50 archived clients (`409 archive-limit`).
+        The body may carry `tz`, the trainer's time zone, so the day of the archive is the trainer's day.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tz: { type: string, description: 'The trainer''s time zone, so the day of the archive is the trainer''s day.' }
+      responses:
+        '200':
+          description: Archived.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  archivedAt: { type: string, format: date-time }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: 'Not the caller''s active link (`link-gone`).'
+        '409':
+          description: '`archive-limit`.'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/trainer/links/{id}/restore:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The link id.
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,32}$' }
+    post:
+      tags: [data]
+      operationId: restoreTrainerClient
+      summary: Bring a client back from the archive
+      description: |
+        Takes a place again, so it needs a free one: with five active clients the answer is `409 client-limit`
+        with the same text as for a new client; the check is made at the moment of the change, so two restores at
+        once cannot both take the last place. A link whose consent is of an older text answers `409 consent-outdated`
+        ("the client has to accept the invitation again"; not for a client without Telegram). The trainer's access is
+        back at once and the client is told by the bot. The body may carry `tz`.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tz: { type: string, description: 'The trainer''s time zone, so the day of the return is the trainer''s day.' }
+      responses:
+        '200':
+          description: Active again.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Ok' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: 'Not the caller''s archived link (`link-gone`).'
+        '409':
+          description: '`client-limit`, or `consent-outdated` ("Подопечному нужно заново принять приглашение. Завершите связь и отправьте новое приглашение.").'
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+
+  /api/trainer/links/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The link id.
+        schema: { type: string, pattern: '^[A-Za-z0-9_-]{8,32}$' }
+    delete:
+      tags: [data]
+      operationId: endTrainerLink
+      summary: End a trainer link
+      description: |
+        Either side can, at any time, on an active or an archived link; the trainer loses access at once. The client's data was never copied
+        and stays with the client; what the trainer already saw cannot be taken back.
+      responses:
+        '200':
+          description: Ended.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Ok' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404':
+          description: 'No active or archived link of the caller with that id (`link-gone`).'
+
+components:
+  responses:
+    TooManyRequests:
+      description: >-
+        Paused by the sign-in throttle (see *Throttling* in the description). The request
+        was not looked at; try again after `Retry-After` seconds.
+      headers:
+        Retry-After:
+          description: Seconds until the pause ends.
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: "too many attempts, try again later", code: "locked", retryAfter: 60 }
+    Unauthorized:
+      description: No session, expired/revoked session, or a disabled account.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { error: "not signed in" }
+  schemas:
+    TrainerPause:
+      type: object
+      nullable: true
+      description: 'The pause set on a client while it holds; null when there is none.'
+      properties:
+        since: { type: string, format: date-time }
+        until: { type: string, nullable: true, description: 'Last paused day, YYYY-MM-DD; null is no end.' }
+        reason: { type: string, description: 'The trainer''s own note: only the trainer sees it. The client is told that there is a pause and until when, nothing else.' }
+    TrainerCompliance:
+      type: object
+      nullable: true
+      description: |
+        How well the client keeps to the schedule the trainer set, for the trainer's screens (never the client's).
+        `null` when the client did not open the history. Each window is N days ending yesterday (today joins it
+        only once a workout is logged today), not starting before the link did (its first day counts only with a workout on it;
+        for a client without Telegram the window starts at the first workout if that is earlier). `planned` is the days of the
+        window whose weekday is in the schedule, minus the days of pause and archive; `done` is the planned days
+        with a workout plus moved sessions (a workout on another day covers a missed planned day of the same ISO week), never more than `planned`; one day with
+        several workouts counts once. `pct` is round(done / planned * 100), or null when nothing was planned
+        (no schedule, or only pause): "no plan", never 0 %. `workouts` is the training days in the window either way.
+        Dates are YYYY-MM-DD: the trainer's day, and the client's own dates of their workouts.
+      properties:
+        d7: { $ref: '#/components/schemas/TrainerComplianceWindow' }
+        d30: { $ref: '#/components/schemas/TrainerComplianceWindow' }
+        d90: { $ref: '#/components/schemas/TrainerComplianceWindow' }
+        hasSchedule: { type: boolean, description: 'The schedule has at least one day.' }
+        lastWorkout: { type: string, nullable: true }
+        daysSinceLast: { type: integer, nullable: true, description: 'Days from the last workout to the trainer''s today; null when there is none.' }
+        attention:
+          type: string
+          nullable: true
+          enum: [quiet, drop]
+          description: |
+            `quiet`: no workout for 7 days or more, counted from the latest of the last workout, the start of the link and
+            the day the client came back from a pause or the archive. `drop`: the 7 day percentage is 20 points or more
+            below the 30 day one, with at least 4 planned days in the 30. Never during a pause. null otherwise.
+    TrainerComplianceWindow:
+      type: object
+      properties:
+        planned: { type: integer }
+        done: { type: integer }
+        pct: { type: integer, nullable: true, minimum: 0, maximum: 100 }
+        workouts: { type: integer }
+        from: { type: string, nullable: true }
+        to: { type: string, nullable: true }
+    TrainerGrants:
+      type: object
+      description: What a client opened to the trainer. Photos and the AI coach chat cannot be opened. `stats` needs `history`.
+      properties:
+        history: { type: boolean }
+        measures: { type: boolean }
+        stats: { type: boolean }
+    TrainerOfferSummary:
+      type: object
+      description: 'An offer in the client''s list: who sent what, and when.'
+      properties:
+        id: { type: string }
+        templateName: { type: string }
+        coachName: { type: string }
+        routineNames: { type: array, items: { type: string } }
+        at: { type: string, format: date-time }
+    TrainerOffer:
+      type: object
+      description: A program the trainer handed to a client who signed in with Telegram; the app adds it to the client's own diary.
+      properties:
+        id: { type: string }
+        templateName: { type: string }
+        unit: { type: string, enum: [kg, lb] }
+        at: { type: string, format: date-time }
+        routineCount: { type: integer }
+        routineNames: { type: array, items: { type: string } }
+        routines: { type: array, items: { type: object } }
+        customEx: { type: array, items: { type: object } }
+    Ok:
+      type: object
+      properties:
+        ok: { type: boolean, const: true }
+    SessionUser:
+      type: object
+      description: The caller's identity, as returned by /api/me and the sign-in routes.
+      properties:
+        id: { type: string, description: Stable user id (16 base64url chars). }
+        name: { type: string }
+        owner: { type: boolean, description: Present (true) only for the instance owner. }
+        admin: { type: boolean }
+        oidc: { type: boolean, description: Present (true) when the profile is linked to the configured identity provider. }
+      example: { id: "Zk3q9XyPbA2LmN0v", name: "Ada", admin: false }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          description: Human-readable message. This is the only error shape the API has.
+        code:
+          type: string
+          description: >-
+            A stable reason on the password, throttle and media routes, for a client to word
+            in its own language (`bad-credentials`, `locked`, `too-short`, `media-quota`, …).
+            Media refusals add the numbers to word it with (`maxMB`, `maxSec`, `usedMB`,
+            `quotaMB`).
+        retryAfter:
+          type: integer
+          description: 429 only. The same number of seconds as the Retry-After header.

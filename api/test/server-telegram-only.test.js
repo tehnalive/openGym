@@ -82,3 +82,29 @@ test('without TELEGRAM_ONLY nothing is refused with that code (plain openGym is 
     assert.notEqual(r.body?.code, 'telegram-only', route);
   }
 });
+
+test('beside TELEGRAM_ONLY the other doors of openGym stay shut, whatever the .env says', async t => {
+  const CLOSED = [
+    ['GET', '/api/tokens'], ['POST', '/api/tokens'], ['GET', '/api/calendar'], ['POST', '/api/calendar'],
+    ['GET', '/api/oauth/request'], ['POST', '/api/oauth/register'], ['POST', '/api/oauth/token'],
+    ['GET', '/api/trainer/members'], ['GET', '/api/trainer/member'], ['POST', '/api/trainer/ops'],
+  ];
+  const on = { API_TOKENS: 'on', TRAINERS: 'on', MCP: 'on' };
+  const signIn = async call => (await call('/api/telegram/login', { method: 'POST', body: { initData: initData(4_600_000_002) } })).cookie;
+
+  const call = await start(t, { TELEGRAM_ONLY: '1', ...on });
+  const cookie = await signIn(call);
+  for (const [method, route] of CLOSED) {
+    const r = await call(route, { method, cookie, ...(method === 'POST' ? { body: {} } : {}) });
+    assert.equal(r.status, 404, `${method} ${route}: ${r.status}`);
+  }
+  const config = (await call('/api/config', { cookie })).body;
+  assert.equal(config.api_tokens, undefined);
+  assert.equal(config.trainers, undefined);
+
+  // The same settings on a plain openGym do open them, so the list above is of real doors.
+  const plain = await start(t, on);
+  const theirs = (await plain('/api/config', { cookie: await signIn(plain) })).body;
+  assert.equal(theirs.api_tokens, true);
+  assert.equal(theirs.trainers.on, true);
+});

@@ -1,5 +1,6 @@
 /* opengym-api — passkey (WebAuthn) auth + per-user state storage for openGym
    No framework, JSON-file storage, signed session cookies.               */
+import { createFork, isManaged } from './fork/index.js';   // Fork: first, it settles the environment (fork/config.js)
 import http from 'node:http';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -26,20 +27,6 @@ import {
   normalizeEmail, maskEmail
 } from './password.js';
 import { createBackoff, createWindow } from './rate-limit.js';
-import { SHARE_ID_RE, newShareId, checkBundle, authorName, shareLink, shareExpired } from './shares.js';
-import {
-  checkSchedule, reminderDecision, reminderText, TRAINER_CLIENT_LIMIT, CONSENT_VERSION, INVITE_DAYS, INVITE_DEFAULT_DAYS, INVITE_MAX_OPEN, GRANT_KEYS, CLIENT_LIMIT_MESSAGE, TOKEN_RE, ID_RE,
-  newToken, newId, hashToken, inviteLink, displayName, isTrainer, activeLinks, archivedLinks, currentLink, clientLink, inviteState, pruneInvites, checkGrants,
-  trimForTrainer, summaryOf, LABEL_MAX, checkPause, startPause, endPause, archiveLink, restoreLink, pauseOf, isPaused, ARCHIVE_LIMIT, consentCurrent, lifecycleNotice
-} from './trainer.js';
-import { complianceOf, dateIn } from './trainer-compliance.js';
-import {
-  isManaged, managedLinkFor, managedStateIn, managedStateOut, checkCreate, emptyManagedDoc, applyOps, managedView, managedExport, newManagedId, applyCoachMarks, DOC_BYTES_MAX,
-} from './trainer-managed.js';
-import {
-  TEMPLATES_MAX, ASSIGN_MAX, buildTemplate, changeTemplate, cleanContent, summaryOf as templateSummary, addToDoc, buildOffer, pushOffer, offerView,
-  readTemplates, writeTemplates, removeTemplates, offerSummary, withoutNotes, requestIdOf, seenResult, rememberResult,
-} from './trainer-templates.js';
 import {
   listPasskeys, addPasskeyRecord, renamePasskeyRecord, removePasskeyRecord, passkeyRemovalRefused, MAX_PASSKEYS,
   transportsOf,
@@ -61,12 +48,6 @@ import { integrationRoutes } from './integrations/routes.js';
 import { buildIcs } from './integrations/calendar.js';
 import { deriveKey, seal as sealText, open as openSealed } from './integrations/crypto.js';
 import { excusedOn, nudgeFor, nudgeWindowOpen, toneOf } from './nudge.js';
-import { validateTelegramInitData, TelegramAuthError, telegramPhotoUrl } from './telegram-auth.mjs';
-import {
-  notificationLang, notificationState, previousWeekRange, telegramLangCode, publicNotificationPreferences, statsForWorkout,
-  validNotificationPreferences, weekStart, weeklySummaryText, workoutNotificationText,
-} from './telegram-notifications.mjs';
-import { cardModel, renderCardPng, workoutCardSvg } from './telegram-card.mjs';
 import { wrappedPushYear, wrappedSummary, wrappedPushOwed, wrappedPush } from './wrapped.js';
 import { createOrgStore } from './trainers/org-store.js';
 import { trainerRoutes } from './trainers/routes.js';
@@ -94,7 +75,7 @@ const ORIGIN = process.env.ORIGIN || 'http://localhost:8080';
 const BASE_PATH = String(process.env.BASE_PATH || '').trim().replace(/\/+$/, '');
 const APP_BASE = BASE_PATH && !BASE_PATH.startsWith('/') ? '/' + BASE_PATH : BASE_PATH;
 const APP_ORIGIN = ORIGIN.replace(/\/+$/, '') + APP_BASE;
-const RP_NAME = process.env.RP_NAME || 'Жимолость';
+const RP_NAME = process.env.RP_NAME || 'openGym';
 // Admin dashboard (issue): admins are matched by uid (or the admin flag FIRST_USER_ADMIN sets);
 // INVITE_ONLY gates new signups behind a code the admin generates. Off by default, so a fresh
 // self-hosted instance stays open.
@@ -125,48 +106,9 @@ const ALLOW_GUEST = !/^(0|false|no|off)$/i.test(process.env.ALLOW_GUEST || '');
 // every account that opts in, so an instance has to ask for it. While it is off every password
 // route answers 404 and the app shows none of it; hashes already stored stay where they are.
 const PASSWORD_LOGIN = /^(1|true|yes|on)$/i.test(process.env.PASSWORD_LOGIN || '');
-// A Telegram-only instance (the Mini App): a profile exists because Telegram signed for it, and
-// every other way in or out of one (passkeys, passwords, device links, paired-phone tokens, an
-// identity provider) answers 403 `telegram-only` before any handler runs. Scoped API tokens, the
-// calendar feed and the assistants' OAuth are off with it (API_TOKENS below). Off by default, so a
-// plain openGym is unchanged. A new sign-in or credential route of upstream's belongs here: check
-// it at every merge (docs/telegram/FORK_PATCHES.md).
-const TELEGRAM_ONLY = /^(1|true|yes|on)$/i.test(process.env.TELEGRAM_ONLY || '');
-const TELEGRAM_ONLY_REFUSED = new Set([
-  'POST /api/register/options', 'POST /api/register/verify', 'POST /api/register/password',
-  'POST /api/login/options', 'POST /api/login/verify', 'POST /api/login/password', 'POST /api/login/password-reset',
-  'POST /api/device-link/options', 'POST /api/device-link/verify',
-  'POST /api/pair/create', 'POST /api/pair/redeem',
-  'POST /api/account/passkeys/options', 'POST /api/account/passkeys/verify', 'POST /api/account/device-link',
-  'POST /api/account/password', 'POST /api/account/email',
-  'GET /api/oidc/start', 'GET /api/oidc/callback', 'POST /api/oidc/link', 'POST /api/oidc/app/redeem'
-]);
-// Secret is read only from the server environment. A malformed allowlist disables this
-// entrance entirely instead of silently turning a private instance into open registration.
-const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '';
-const TELEGRAM_TOKEN_VALID = TELEGRAM_BOT_TOKEN.length <= 256
-  && TELEGRAM_BOT_TOKEN.trim() === TELEGRAM_BOT_TOKEN
-  && /^[1-9][0-9]*:[A-Za-z0-9_-]{20,128}$/.test(TELEGRAM_BOT_TOKEN);
-const telegramAllowlist = (() => {
-  const raw = process.env.TELEGRAM_ALLOWED_IDS;
-  // Only an absent variable opts into public Telegram registration (when INVITE_ONLY=0).
-  // A present-but-empty value is usually a deployment mistake: never interpret it as public.
-  if (raw === undefined) return { valid: true, ids: new Set() };
-  if (!raw.trim()) return { valid: false, ids: new Set() };
-  if (raw.length > 16384) return { valid: false, ids: new Set() };
-  const values = raw.split(',').map(value => value.trim());
-  const valid = values.length <= 1000 && values.every(value =>
-    /^[1-9][0-9]*$/.test(value) && Number.isSafeInteger(Number(value)));
-  return { valid, ids: new Set(valid ? values : []) };
-})();
-// PNG report cards; TELEGRAM_CARDS=0 keeps the plain text messages.
-const TELEGRAM_CARDS = process.env.TELEGRAM_CARDS !== '0';
-const TELEGRAM_LOGIN = TELEGRAM_TOKEN_VALID && telegramAllowlist.valid;
 // Trainers, gym leads and studios (docs/TRAINERS.md). Off by default: with it off every
 // /api/sharing, /api/trainer and /api/admin/gyms route answers 404 and the app shows nothing.
-// Never together with TELEGRAM_ONLY: that instance has the fork's own trainer mode (trainer.js), with its own consent
-// screen, at the same addresses; a second way for somebody else to read a diary would stand beside it unseen.
-const TRAINERS = !TELEGRAM_ONLY && /^(1|true|yes|on)$/i.test(process.env.TRAINERS || '');
+const TRAINERS = /^(1|true|yes|on)$/i.test(process.env.TRAINERS || '');
 // How a gym lead gets to see a member: 'row' (own consent row, default), 'mirror' or 'none'
 // (api/trainers/scopes.js LEAD_MODES).
 const TRAINERS_LEAD_ACCESS = process.env.TRAINERS_LEAD_ACCESS || 'row';
@@ -260,9 +202,6 @@ db.users = db.users || [];
 db.creds = db.creds || [];
 db.subs = db.subs || [];
 db.invites = db.invites || [];
-db.shares = db.shares || [];             // shared training plans (shares.js), at most SHARE_MAX_PER_USER a profile
-db.trainerInvites = db.trainerInvites || [];   // trainer-mode invitations, by token hash (trainer.js)
-db.trainerLinks = db.trainerLinks || [];         // trainer-client links and what the client opened (trainer.js)
 db.deviceLinks = db.deviceLinks || [];   // unused one-time device links, hashed (device-link.js)
 const isAdmin = user => !!user && (user.admin === true || ADMIN_UIDS.includes(user.id));
 // One owner per instance, any number of admins. Admins run the place day to day (users, invites,
@@ -354,37 +293,6 @@ function forClient(S) {
 // there is the honest reading of such a file — what was dropped carried nothing to show.
 const record = x => !!x && typeof x === 'object' && !Array.isArray(x);
 const records = v => (Array.isArray(v) ? v.filter(record) : []);
-
-// The checks a pushed document must pass before it is written, for PUT /api/data and for the trainer's write to a
-// managed client (same rules). Returns the 400 body, or null when the document may go on to commitBody.
-function stateBodyError(body) {
-  if (!body.state || typeof body.state !== 'object') return { error: 'state required' };
-  // An object with nothing of the profile in it empties the document with the counter left
-  // intact: what lands on disk is `{"_rev":n+1}`, every routine, workout and weigh-in gone, and
-  // the next poll reports a revision the client accepts as its own. `_rev` and `_ts` do not
-  // count towards "something of the profile" — both are bookkeeping this route writes or echoes
-  // itself, so `{}` and `{"_rev":5}` are the same push and get the same refusal. Nothing
-  // shipped sends either: the web and mobile clients push a state built on DEF
-  // (frontend/src/store/useStore.js), which always carries its keys. An array is a document
-  // loss of its own and is left to the `invalid state` check below, which already refuses it.
-  if (!Array.isArray(body.state) && !Object.keys(body.state).some(k => k !== '_rev' && k !== '_ts')) {
-    return { error: 'state required' };
-  }
-  // The reminder tick and the admin routes iterate these two on the server's side, so a truthy
-  // non-array would throw there on every pass for as long as it sat on disk. Absent or null is
-  // fine — every client fills its own defaults. An array is `typeof 'object'` but no document:
-  // `_rev` set on it is dropped by JSON.stringify, so the file would read back as rev 0 while
-  // the response claimed the next revision.
-  const list = v => v == null || Array.isArray(v);
-  if (Array.isArray(body.state) || !list(body.state.workouts) || !list(body.state.routines)) return { error: 'invalid state' };
-  // The same readers walk every entry (`w.d`, `w.name`). They skip what is not an entry now
-  // (`records` above), but nothing should be storing one. Dropped, not refused:
-  // such an entry carries nothing worth keeping, whereas a 400 would strand a client whose own
-  // copy is already malformed — it keeps re-sending the same document and never syncs again.
-  for (const k of ['workouts', 'routines']) if (Array.isArray(body.state[k])) body.state[k] = records(body.state[k]);
-  return null;
-}
-
 
 /* ---------- push notifications (Web Push / VAPID) ---------- */
 const vapidFile = path.join(DATA, 'vapid.json');
@@ -626,20 +534,14 @@ function writeStateAs(uid, fn, { skipIf = null } = {}) {
 // The write every route that replaces a profile's document ends in: PUT /api/data, and a scoped
 // token's PUT /api/token/data (tokens.js). `cur` is the stored document, `state` the one to store
 // (mutated), `overRead` whether the writer sent the revision it read and it is the current one.
-// Fork: `coachUid` is the trainer behind a write to a managed client's diary, `ops` one made of single
-// operations (trainer-managed.js); commitBody below is the way in for a pushed document.
 // → { status, body } for the answer.
-function commitState(uid, cur, state, { overRead = false, stamped = false, coachUid = null, ops = false } = {}) {
+function commitState(uid, cur, state, { overRead = false, stamped = false, coachUid = null, ops = false } = {}) {   // Fork: coachUid, ops (fork/commit.js)
   const curRev = cur?._rev || 0;
   // The workout running on the device is never stored, but its start is news to a webhook that
   // asked for workout.started (#1152): kept aside for the integrations below.
   const running = state.active && typeof state.active === 'object' && !Array.isArray(state.active) ? state.active : null;
   delete state.active;              // in-progress workouts stay device-local
-  // «Written by the trainer» is the server's mark on a workout, never the writer's (trainer-managed.js applyCoachMarks):
-  // set for the trainer's writes, kept as stored for everyone, not addable by a person's own PUT.
-  // A mark the writer did not send (or sent wrongly) is a document it has not read: one revision further, as below.
-  const markReport = {};
-  applyCoachMarks(cur, state, { coachUid, stamped, report: markReport });
+  const marked = fork.settleMarks(cur, state, { coachUid, stamped, ops });   // Fork: the trainer's mark on a workout
   // "Reset everything" stamps the profile (`resetAt`, with `resetIds`: what it wiped). The stamp
   // only moves forward: a write without it, or with an older one — a client from before it, a
   // backup restored over the profile — keeps the stored stamp. Otherwise every device that saw
@@ -664,7 +566,7 @@ function commitState(uid, cur, state, { overRead = false, stamped = false, coach
   // something it left out or set back (sync-stamps.js), the document stored is not that one: it
   // goes in one revision further, so the writer's next check of the revision (every half minute)
   // finds it moved and reads it, and its next push over the one it was told is a conflict to merge.
-  if (report.changed || (!ops && markReport.changed)) state._rev = curRev + 2;
+  if (report.changed || marked) state._rev = curRev + 2;
   state._wids = [...(Array.isArray(cur?._wids) ? cur._wids : []), ...(cur?._wid ? [cur._wid] : [])]
     .filter(x => typeof x === 'string').slice(-WID_KEEP);
   state._wid = crypto.randomBytes(8).toString('hex');
@@ -691,8 +593,7 @@ function commitState(uid, cur, state, { overRead = false, stamped = false, coach
   // A finished workout, a record or a weigh-in the profile's integrations asked to hear about:
   // queued for delivery (integrations/outbox.js), never sent from inside this request.
   try { integrations.onStateWrite(uid, cur, state, { active: running }); } catch (e) { console.error('integrations onStateWrite', e); }
-  try { const owner = db.users.find(u => u.id === uid); if (owner) maybeNotifyNewWorkout(owner, cur, state); }
-  catch { console.error('telegram workout notification was skipped'); }
+  fork.onStateWrite(uid, cur, state);   // Fork: the workout report to the chat
   return { status: 200, body: { ok: true, ts: state._ts || null, rev: curRev + 1, wid: state._wid } };
 }
 // Missed-workout nudge (nudge.js): opt-in on top of the reminder, so it needs everything the
@@ -712,140 +613,6 @@ function nudgeTick(user, S, now) {
   saveDb();
   sendPush(user.id, nudgePush(S.lang, toneOf(S.reminder), routine, now.date));
 }
-
-// Telegram messages are a separate, explicit opt-in from web push. All outgoing requests use the
-// server-only bot token; fixed diagnostics deliberately omit Telegram's response and token URL.
-async function sendTelegramNotification(telegramId, text) {
-  if (!TELEGRAM_LOGIN || typeof telegramId !== 'string' || !telegramId) return false;
-  try {
-    const response = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: telegramId, text }), signal: AbortSignal.timeout(8000),
-    });
-    const result = await response.json();
-    if (!response.ok || result?.ok !== true) throw new Error('Telegram rejected notification');
-    return true;
-  } catch {
-    console.warn('telegram notification delivery failed');
-    return false;
-  }
-}
-
-// The workout report is a PNG card (telegram-card.mjs) with a short caption. Any failure on the
-// way (renderer missing, Telegram rejecting the photo) falls back to the plain text message.
-async function sendTelegramPhoto(telegramId, png, caption) {
-  if (!TELEGRAM_LOGIN || typeof telegramId !== 'string' || !telegramId) return false;
-  try {
-    const form = new FormData();
-    form.append('chat_id', telegramId);
-    form.append('caption', caption.slice(0, 1000));
-    form.append('photo', new Blob([png], { type: 'image/png' }), 'workout.png');
-    const response = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendPhoto`, {
-      method: 'POST', body: form, signal: AbortSignal.timeout(15000),
-    });
-    const result = await response.json();
-    if (!response.ok || result?.ok !== true) throw new Error('Telegram rejected photo');
-    return true;
-  } catch {
-    console.warn('telegram card delivery failed');
-    return false;
-  }
-}
-
-const NL = String.fromCharCode(10);
-async function sendWorkoutReport(user, workout, state, lang, phraseIndex) {
-  const text = workoutNotificationText(workout, state, lang);
-  if (TELEGRAM_CARDS) {
-    try {
-      const png = await renderCardPng(workoutCardSvg(cardModel(workout, state, lang, phraseIndex)));
-      if (png && await sendTelegramPhoto(user.telegramId, png, text.split(NL).slice(0, 3).join(NL))) return;
-    } catch { console.warn('telegram card could not be built'); }
-  }
-  await sendTelegramNotification(user.telegramId, text);
-}
-
-function maybeNotifyNewWorkout(user, previous, next) {
-  if (!TELEGRAM_LOGIN || user.disabled || !user.telegramId) return;
-  const prefs = publicNotificationPreferences(user);
-  if (!prefs.workoutUpdates) return;
-  const before = new Set((Array.isArray(previous?.workouts) ? previous.workouts : [])
-    .map(workout => workout?.id).filter(id => typeof id === 'string' || Number.isSafeInteger(id)).map(String));
-  const attempted = new Set(notificationState(user).attemptedWorkoutIds);
-  const now = Date.now();
-  const added = (Array.isArray(next?.workouts) ? next.workouts : [])
-    .filter(workout => workout && (typeof workout.id === 'string' || Number.isSafeInteger(workout.id)))
-    .filter(workout => !before.has(String(workout.id)) && !attempted.has(String(workout.id)))
-    .filter(workout => Number.isFinite(workout.end) && workout.end >= now - 48 * 60 * 60 * 1000 && workout.end <= now + 5 * 60 * 1000)
-    .map(workout => ({ workout, stats: statsForWorkout(workout) }))
-    .filter(item => item.stats.sets > 0)
-    .sort((a, b) => b.workout.end - a.workout.end);
-  if (!added.length) return;
-
-  // A sync may add several recent records (for example after being offline). Send one useful
-  // digest for the newest workout and record the whole batch before calling Telegram, so a retry
-  // of the same state write cannot spam the chat.
-  const ids = added.map(({ workout }) => String(workout.id));
-  const state = notificationState(user);
-  state.attemptedWorkoutIds = [...state.attemptedWorkoutIds, ...ids].slice(-500);
-  // The closing phrase on the card rotates through a fixed list, one step per report.
-  const phraseIndex = Number.isSafeInteger(state.cardPhraseIdx) && state.cardPhraseIdx >= 0 ? state.cardPhraseIdx % 12 : 0;
-  state.cardPhraseIdx = (phraseIndex + 1) % 12;
-  try { saveDb(); } catch { console.error('telegram notification checkpoint could not be saved'); return; }
-  const latest = added[0].workout;
-  void sendWorkoutReport(user, latest, next, notificationLang(user, next), phraseIndex);
-}
-
-function telegramWeeklyTick() {
-  if (!TELEGRAM_LOGIN) return;
-  for (const user of db.users) {
-    if (user.disabled || !user.telegramId) continue;
-    const prefs = publicNotificationPreferences(user);
-    if (!prefs.weeklySummary) continue;
-    try {
-      const now = userNow(prefs.timezone);
-      if (!now || now.weekday !== 1 || now.hhmm < '09:00') continue;
-      const thisWeek = weekStart(now.date);
-      if (!thisWeek) continue;
-      const checkpoint = notificationState(user);
-      if (checkpoint.lastWeeklySummaryKey === thisWeek) continue;
-      const S = readStateCached(user.id);
-      if (!S || !Array.isArray(S.workouts)) continue;
-      const range = previousWeekRange(thisWeek);
-      const workouts = S.workouts.filter(workout => typeof workout?.d === 'string'
-        && workout.d >= range.from && workout.d <= range.to);
-      checkpoint.lastWeeklySummaryKey = thisWeek;
-      saveDb();
-      const text = weeklySummaryText(workouts, S, range, notificationLang(user, S));
-      if (text) void sendTelegramNotification(user.telegramId, text);
-    } catch {
-      console.error('telegram weekly summary skipped for an unreadable profile');
-    }
-  }
-}
-
-// The trainer's reminders: "this client comes today", once a day, from the schedule of each link that has it on.
-// The time zone is the trainer's own (set by the app when the schedule is saved); none known, no reminder.
-function trainerRemindersTick() {
-  if (!TELEGRAM_LOGIN) return;
-  for (const link of db.trainerLinks || []) {
-    if (!link.schedule || !link.schedule.remind || link.status !== 'active') continue;
-    const trainer = db.users.find(u => u.id === link.coachUid);
-    if (!trainer || trainer.disabled || !trainer.telegramId || !isTrainer(trainer) || !trainer.trainer.tz) continue;
-    const now = userNow(trainer.trainer.tz);
-    if (!now) continue;
-    const what = reminderDecision(link, now);   // null while the client is on pause
-    if (!what) continue;
-    const client = db.users.find(u => u.id === link.clientUid);
-    link.lastRemindDate = now.date;
-    saveDb();
-    if (what === 'send' && client && !client.disabled) void sendTelegramNotification(trainer.telegramId, reminderText(displayName(client), link.schedule.time));
-  }
-}
-setInterval(trainerRemindersTick, Math.max(1000, +(process.env.TELEGRAM_WEEKLY_TICK_MS || 60000) || 60000)).unref();
-
-const TELEGRAM_WEEKLY_TICK_MS = Math.max(1000, +(process.env.TELEGRAM_WEEKLY_TICK_MS || 60000) || 60000);
-setInterval(telegramWeeklyTick, TELEGRAM_WEEKLY_TICK_MS).unref();
-
 // What the tick needs to know before it reads a whole state: the reminder settings and whether
 // the Coach was agreed to, kept per user against the state file's mtime and size. The state cache
 // above holds at most STATE_CACHE_MAX documents, and the tick walks every subscribed user in the
@@ -1030,7 +797,7 @@ function sessionUser(tok) {
   const user = db.users.find(u => u.id === uid) || null;
   if (!user) return null;
   if (user.disabled) return null;           // disabled accounts are locked out everywhere
-  if (isManaged(user)) return null;         // a trainer's managed client (TG14) is a diary, not a login: no session, whatever the token says
+  if (isManaged(user)) return null;         // Fork: a trainer's client without Telegram is a diary, not a login
   // Missing third field = pre-versioning cookie = version 0. Anything non-numeric is a malformed
   // payload (it still had to pass the HMAC, so this is belt-and-braces) and is refused outright.
   const claimed = ver === undefined ? 0 : Number(ver);
@@ -1039,16 +806,6 @@ function sessionUser(tok) {
 }
 function readSession(req) {
   return sessionOf(req)?.user || null;
-}
-// Tabs share a cookie jar. A tab that captured profile A must not read/write profile B
-// after another tab signs in. Legacy clients without this opt-in header keep working.
-function stateIdentityMatches(req, res, user) {
-  const expected = req.headers['x-opengym-user'];
-  if (expected !== undefined && expected !== user.id) {
-    json(res, 409, { error: 'Account changed', code: 'account-changed' });
-    return false;
-  }
-  return true;
 }
 // Guard for /api/admin/* — resolves the caller and 401/403s if they aren't an admin.
 function requireAdmin(req, res) {
@@ -1488,7 +1245,6 @@ setInterval(() => { AUTH_BURST.sweep(); ADDR_FAILS.sweep(); ACCOUNT_FAILS.sweep(
 // Route -> the kind of failure it can count. Every route listed here also spends the burst
 // budget; `null` spends only that.
 const THROTTLED = {
-  'POST /api/telegram/login': 'telegram',
   'POST /api/login/password': 'password', 'POST /api/login/password-reset': 'password',
   'POST /api/register/password': 'signup',
   'POST /api/account/password': 'password', 'DELETE /api/account/password': null,
@@ -1565,8 +1321,7 @@ function auditFail(req, ev, f) {
 /* ---------- scoped tokens (tokens.js) ---------- */
 // API_TOKENS=off takes the routes away (404). MCP=on tells the app a /mcp endpoint is served next
 // to it (the mcp container, docs/MCP_REMOTE.md), so Settings can show its address.
-// Fork: never on a Telegram-only instance, where a token would be a way in without Telegram.
-const API_TOKENS = !TELEGRAM_ONLY && !/^(0|false|no|off)$/i.test(process.env.API_TOKENS || '');
+const API_TOKENS = !/^(0|false|no|off)$/i.test(process.env.API_TOKENS || '');
 const MCP_ON = /^(1|true|yes|on)$/i.test(process.env.MCP || '');
 // Per token: reads a minute and writes an hour. A client looping on a tool meets these long
 // before the profile's devices notice it; a refused token is not counted against an address,
@@ -1707,10 +1462,7 @@ function loginTarget(body) {
 }
 const acctKey = u => 'acct:' + u.id;
 const passkeyCount = u => db.creds.filter(c => c.userId === u.id).length;
-const publicUser = u => ({ id: u.id, name: u.name, admin: isAdmin(u), ...(isOwner(u) ? { owner: true } : {}), ...(oidcWayIn(u) ? { oidc: true } : {}),
-  ...(u.telegramId && telegramPhotoUrl(u.telegramPhotoUrl) ? { avatarUrl: telegramPhotoUrl(u.telegramPhotoUrl) } : {}),
-  // So the app can show the trainer's cabinet where the exercise tab is (frontend components/TabBar.jsx).
-  ...(u.trainer && u.trainer.enabled === true ? { trainer: true } : {}) });
+const publicUser = u => ({ id: u.id, name: u.name, admin: isAdmin(u), ...(isOwner(u) ? { owner: true } : {}), ...(oidcWayIn(u) ? { oidc: true } : {}), ...fork.publicUser(u) });
 // A linked provider identity is a way in while the provider is configured (and the same issuer).
 const oidcWayIn = u => !!(OIDC.enabled && u?.oidc && String(u.oidc.iss || '').replace(/\/+$/, '') === OIDC.issuer);
 // The ways in besides passkeys, for "never remove the last one".
@@ -1864,15 +1616,11 @@ async function removeEmail(req, res, user, body) {
 // device links and live presence, and outside db.json their training history, any Coach
 // credential and their photos and videos. The admin's delete and the account's own both end here.
 function removeAccount(u) {
-  // The diaries a trainer keeps for clients without Telegram go with the trainer: nobody else could reach them.
-  for (const m of db.users.filter(x => x.managedBy === u.id)) removeAccount(m);
+  fork.removeAccount(u, removeAccount);   // Fork: shared plans, trainer links and the diaries only this trainer reaches
   db.users = db.users.filter(x => x.id !== u.id);
   db.creds = (db.creds || []).filter(c => c.userId !== u.id);
   db.subs = (db.subs || []).filter(x => x.userId !== u.id);
   dropDeviceLinks(db, u.id);
-  db.shares = (db.shares || []).filter(x => x.userId !== u.id);
-  db.trainerInvites = db.trainerInvites.filter(x => x.coachUid !== u.id && x.usedBy !== u.id);
-  db.trainerLinks = db.trainerLinks.filter(x => x.coachUid !== u.id && x.clientUid !== u.id);
   dropWatchLinks(db, u.id);
   dropWatchCodes(watchCodes, u.id);
   revokeTokens(db, u.id);
@@ -1882,7 +1630,6 @@ function removeAccount(u) {
   stateCache.delete(u.id);
   stateSummaries.delete(u.id);
   try { fs.unlinkSync(watchFile(u.id)); } catch { /* never had a watch */ }
-  removeTemplates(DATA, u.id);              // a trainer's templates (trainer-templates.js)
   try { coachConfig.clearProfileAuth(u.id); } catch { /* nothing stored */ }
   // The Coach's own record of them: plans waiting for a yes, the job history, the cohort switch.
   try { coachJobs.removeUser(u.id); } catch (e) { console.error('coach: could not remove the record of', u.id, e.message); }
@@ -2492,130 +2239,6 @@ setInterval(() => {
 }, 600000).unref();
 // Every one of these makes the server send pushes, one per subscription of the account. A
 // person taps "send test" a few times and starts a rest after each set; a loop does neither.
-// Shared plans (TG19). The link is public to anyone who holds it, so it lives for SHARE_TTL_DAYS and
-// the author can pull it earlier; creating is budgeted per profile, reading per profile too.
-const intEnv = (name, def, min, max) => { const n = parseInt(process.env[name] || '', 10); return n >= min && n <= max ? n : def; };
-// 0 (the default) means a link never expires: what someone sent a friend keeps opening.
-const SHARE_TTL_DAYS = intEnv('SHARE_TTL_DAYS', 0, 0, 3650);
-const SHARE_MAX_PER_USER = intEnv('SHARE_MAX_PER_USER', 100, 1, 1000);
-const SHARE_BOT = /^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(process.env.TELEGRAM_BOT_USERNAME || '') ? process.env.TELEGRAM_BOT_USERNAME : 'Gym_statsbot';
-// Empty on purpose means the bot's main Mini App (t.me/<bot>?startapp=...).
-const SHARE_APP = process.env.TELEGRAM_MINI_APP_SHORT_NAME === undefined ? 'zhim'
-  : /^([A-Za-z][A-Za-z0-9_]{2,31})?$/.test(process.env.TELEGRAM_MINI_APP_SHORT_NAME) ? process.env.TELEGRAM_MINI_APP_SHORT_NAME : 'zhim';
-const SHARE_CREATES = createWindow({ max: 10, windowMs: 3600000 });
-const SHARE_READS = createWindow({ max: 120, windowMs: 60000 });
-setInterval(() => { SHARE_CREATES.sweep(); SHARE_READS.sweep(); }, 600000).unref();
-// The open counter is a statistic: it is written lazily so a read never costs a db.json rewrite.
-let shareSaveTimer = null;
-function saveSharesSoon() {
-  if (shareSaveTimer) return;
-  shareSaveTimer = setTimeout(() => { shareSaveTimer = null; try { saveDb(); } catch (e) { console.error('db save failed', e.message); } }, 30000);
-  shareSaveTimer.unref();
-}
-function dropExpiredShares() {
-  const before = db.shares.length;
-  db.shares = db.shares.filter(x => !shareExpired(x));
-  return db.shares.length !== before;
-}
-// Trainer mode (TG14, stage 1). Invites and links live in db.json (`trainerInvites`, `trainerLinks`); the
-// pure rules are in trainer.js. Reading a client's data is the one thing a trainer can do here.
-const TRAINER_INVITE_CREATES = createWindow({ max: 10, windowMs: 3600000 });
-const TRAINER_INVITE_TRIES = createWindow({ max: 20, windowMs: 600000 });
-const TRAINER_READS = createWindow({ max: 30, windowMs: 60000 });
-const TRAINER_WRITES = createWindow({ max: 60, windowMs: 60000 });
-const TRAINER_MANAGED_CREATES = createWindow({ max: 10, windowMs: 3600000 });
-setInterval(() => { TRAINER_INVITE_CREATES.sweep(); TRAINER_INVITE_TRIES.sweep(); TRAINER_READS.sweep(); TRAINER_WRITES.sweep(); TRAINER_MANAGED_CREATES.sweep(); }, 600000).unref();
-// link id -> when its last read was audited, so polling a client's page writes one line per ten minutes.
-const trainerReadNoted = new Map();
-function trainerFail(res, status, code, error, extra) {
-  json(res, status, { error, code, ...(extra || {}) });
-}
-// The signed-in caller of a trainer route: a profile made through Telegram, with the tab check passed.
-function trainerCaller(req, res) {
-  const user = readSession(req);
-  if (!user) { json(res, 401, { error: 'not signed in' }); return null; }
-  if (!stateIdentityMatches(req, res, user)) return null;
-  if (!user.telegramId) { trainerFail(res, 403, 'telegram-required', 'Режим тренера доступен только при входе через Telegram'); return null; }
-  return user;
-}
-// A short message to a client who signed in with Telegram, best effort (as the trainer's reminders): the archive and the
-// return change who can see the diary, so the client is told. Nothing for a client without Telegram or a closed profile.
-function tellClient(link, text) {
-  const client = !link.managed && db.users.find(u => u.id === link.clientUid);
-  if (client && !client.disabled && client.telegramId) void sendTelegramNotification(client.telegramId, text);
-}
-// The trainer's date ('YYYY-MM-DD') in their own time zone (set by the app), the server's UTC date if none is known.
-// Pauses and the archive are counted in these days.
-function trainerToday(user) {
-  const tz = user.trainer && user.trainer.tz;
-  return (tz && userNow(tz)?.date) || new Date().toISOString().slice(0, 10);
-}
-// How well the client keeps to the plan (trainer-compliance.js), for the trainer's screens. Only with the history
-// opened (a managed client has everything open); `S` is the document already read for this request, so a client's file
-// is read once. null when the history is closed or the document is unreadable.
-function trainerCompliance(user, link, S) {
-  if (!link.grants || !link.grants.history || S === UNREADABLE) return null;
-  return complianceOf({ workouts: S && S.workouts, schedule: link.schedule, link, today: trainerToday(user), tz: user.trainer && user.trainer.tz });
-}
-// The trainer's day for a request that carries the app's time zone (`tz`): the zone is kept for the reminders, as the
-// schedule does, and the day is counted in it.
-function bodyZone(body) {
-  const tz = body && typeof body.tz === 'string' && body.tz.length <= 64 ? body.tz : '';
-  return tz && userNow(tz) ? tz : '';
-}
-// Only reads: a request that is then refused (a bad date, a link gone) must not change the stored zone.
-function trainerDayFor(user, body) {
-  const tz = bodyZone(body);
-  return (tz && userNow(tz).date) || trainerToday(user);
-}
-// Called by the write that went through, right before it saves. Returns the way back, for a save that fails.
-function rememberZone(user, body) {
-  const tz = bodyZone(body), before = user.trainer;
-  if (tz && before && before.tz !== tz) user.trainer = { ...before, tz };
-  return () => { user.trainer = before; };
-}
-// The managed client behind `req.trainerId`, for its own trainer only. Another trainer's, a Telegram client's,
-// a revoked and an unknown id all read the same: not there.
-// `statuses` is for the two routes an archived client keeps (the export and the delete).
-function managedTarget(req, res, user, statuses) {
-  if (!isTrainer(user)) { trainerFail(res, 403, 'not-trainer', 'Сначала включите роль тренера в настройках'); return null; }
-  const found = managedClientOf(user, req.trainerId, statuses);
-  if (!found) {
-    audit(req, 'trainer.denied', { ok: false, user, msg: 'no-managed-link' });
-    trainerFail(res, 404, 'client-gone', 'Подопечный недоступен');
-    return null;
-  }
-  return found;
-}
-// The rule behind managedTarget, for a route that works on several clients (templates, section 17): the managed client
-// of this trainer's active link `id` (`statuses` widens it for the two routes an archived client keeps), or null.
-function managedClientOf(user, id, statuses) {
-  if (!isTrainer(user)) return null;
-  const link = ID_RE.test(id || '') ? managedLinkFor(db, user.id, id, statuses) : null;
-  const client = link && db.users.find(u => u.id === link.clientUid && u.managedBy === user.id);
-  return client && !client.disabled ? { link, client } : null;
-}
-// The invite a token stands for, as seen by `user` who is about to open or accept it. A refusal is
-// { fail: { code, args } } with args ready for trainerFail; the wording never tells a stranger anything
-// beyond "this link does not work".
-function trainerInviteFor(token, user) {
-  const refuse = (status, code, text) => ({ fail: { code, args: [status, code, text] } });
-  const gone = () => refuse(404, 'invite-gone', 'Эта ссылка не работает: она отозвана или неверна');
-  if (typeof token !== 'string' || !TOKEN_RE.test(token)) return gone();
-  const hash = hashToken(token);
-  const invite = db.trainerInvites.find(i => i.hash === hash);
-  const coach = invite && db.users.find(u => u.id === invite.coachUid);
-  if (!invite || !coach || coach.disabled || !isTrainer(coach)) return gone();
-  const state = inviteState(invite);
-  if (state === 'revoked') return gone();
-  if (state === 'used') return refuse(410, 'invite-used', 'Эта ссылка уже использована');
-  if (state === 'expired') return refuse(410, 'invite-expired', 'Срок ссылки истёк, попросите тренера прислать новую');
-  if (coach.id === user.id) return refuse(409, 'self-invite', 'Это ваша собственная ссылка');
-  // An archived link still stands for the client: no other trainer until the client ends it.
-  if (currentLink(db, user.id)) return refuse(409, 'has-trainer', 'У вас уже есть тренер. Сначала прекратите прежний доступ в настройках');
-  if (activeLinks(db, coach.id).length >= TRAINER_CLIENT_LIMIT) return refuse(409, 'coach-full', 'У этого тренера сейчас нет свободных мест');
-  return { invite, coach };
-}
 const PUSH_TESTS = createWindow({ max: 10, windowMs: 600000 });
 const REST_TIMER_SETS = createWindow({ max: 60, windowMs: 60000 });
 setInterval(() => { PUSH_TESTS.sweep(); REST_TIMER_SETS.sweep(); }, 600000).unref();
@@ -2779,144 +2402,6 @@ function dataWritable() {
   }
   dataProbe = { at: now, ok };
   return ok;
-}
-
-// The Telegram picture of a client who signed in with Telegram, for the trainer of an active link only (the client's
-// consent screen names it). Never for a managed client, who has none; the URL is checked again here as everywhere.
-// The archive as the trainer is shown it: the clients that still exist (the count and the list agree).
-function shownArchive(user) {
-  return archivedLinks(db, user.id).filter(l => { const c = db.users.find(u => u.id === l.clientUid); return c && !c.disabled; });
-}
-function clientAvatar(client, link) {
-  const url = link.managed || !client.telegramId ? '' : telegramPhotoUrl(client.telegramPhotoUrl);
-  return url ? { avatarUrl: url } : {};
-}
-// The Telegram client behind `req.trainerId`, for the trainer of its active link only. Another trainer's link, a
-// client's own, an ended one and an unknown id all read the same: not there.
-function telegramClientTarget(req, res, user) {
-  if (!isTrainer(user)) { trainerFail(res, 403, 'not-trainer', 'Сначала включите роль тренера в настройках'); return null; }
-  const link = ID_RE.test(req.trainerId || '') ? db.trainerLinks.find(l => l.id === req.trainerId && l.status === 'active' && l.coachUid === user.id && !l.managed) : null;
-  const client = link && db.users.find(u => u.id === link.clientUid);
-  if (!link || !client || client.disabled) {
-    audit(req, 'trainer.denied', { ok: false, user, msg: 'no-link' });
-    trainerFail(res, 404, 'client-gone', 'Подопечный недоступен: доступ закрыт или не открыт');
-    return null;
-  }
-  return { link, client };
-}
-// The write behind PUT /api/data, for the pushed `body` (state, baseRev, baseWid, stamped) of `user`: the revision check,
-// then commitState (above), upstream's one write of a document. Returns { status, body } for the caller to send. The
-// trainer's writes to a managed client (TG14) go through here too, so a client document is only ever changed by one set
-// of revision, stamp and conflict rules.
-// readState and atomicWrite are synchronous with nothing awaited between them, so the compare-and-write
-// is atomic for this process.
-function commitBody(user, body, { coachUid = null, ops = false } = {}) {
-  const cur = readStateStrict(user.id);
-  if (cur === UNREADABLE) { console.error('state file unreadable for', user.id); return { status: 503, body: { error: 'state unreadable' } }; }
-  const curRev = cur?._rev || 0;
-  // `_rev` is a counter, so after the data directory went back in time (a restored backup, a
-  // write lost to a power cut) the same number names a different document. Every write also gets
-  // a write id (`_wid`) and keeps its ancestors' (`_wids`): a client quoting the id it last saw
-  // (`baseWid`) is refused when the stored document is not that one, whatever the numbers say,
-  // and a client reading a document can tell whether it descends from its own (useStore pullState).
-  if ((body.baseRev != null && body.baseRev !== curRev) ||
-      (body.baseRev != null && typeof body.baseWid === 'string' && cur?._wid && body.baseWid !== cur._wid)) {
-    return { status: 409, body: { error: 'conflict', rev: curRev, state: forClient(cur) } };
-  }
-  return commitState(user.id, cur, body.state, { overRead: body.baseRev != null && body.baseRev === curRev, stamped: body.stamped === true, coachUid, ops });
-}
-
-// ---- trainer templates and copying routines (TG14, docs/telegram/TRAINER_MODE.md section 17) ----
-// A template is the trainer's own file (trainer-templates.js); handing it to a client makes an independent copy:
-//  - a client without Telegram: written into the diary through commitBody, like every write of the trainer to a managed
-//    diary, after the managed client of this trainer's link has been resolved (managedClientOf);
-//  - a client who signed in with Telegram: nothing of their document is written. The offer is put on the link and the
-//    client's own app adds it with its own PUT /api/data.
-function templateCaller(req, res, window) {
-  const user = trainerCaller(req, res);
-  if (!user) return null;
-  if (!isTrainer(user)) { trainerFail(res, 403, 'not-trainer', 'Сначала включите роль тренера в настройках'); return null; }
-  const wait = window.take(user.id);
-  if (wait) { tooMany(res, wait); return null; }
-  return user;
-}
-// The trainer's templates, or null after the 503 when the file cannot be read (it is then left alone).
-function templatesOr503(res, user) {
-  const all = readTemplates(DATA, user.id);
-  if (!all) trainerFail(res, 503, 'unreadable', 'Шаблоны сейчас не читаются, попробуйте позже');
-  return all;
-}
-// One client's share of an assignment: { linkId, result: 'added' | 'offered' | 'error', code? }.
-function deliverToLink(req, user, linkId, content, { templateId = '', templateName = '', via = 'assign', requestId = '', scope = '' } = {}) {
-  const fail = code => ({ linkId, result: 'error', code });
-  const link = typeof linkId === 'string' && ID_RE.test(linkId)
-    ? db.trainerLinks.find(l => l.id === linkId && l.coachUid === user.id && l.status === 'active') : null;
-  const client = link && db.users.find(u => u.id === link.clientUid);
-  if (!link || !client || client.disabled) return fail('client-gone');
-  // The same request again (the answer was lost): what it answered, with nothing written a second time.
-  const seen = seenResult(link, requestId, scope);
-  if (seen) return seen;
-  const keep = result => {
-    if (!requestId) return;
-    link.assigned = rememberResult(link.assigned, requestId, scope, result);
-  };
-  if (link.managed) {
-    const t = managedClientOf(user, linkId);
-    if (!t) return fail('client-gone');
-    const cur = readStateStrict(t.client.id);
-    if (cur === UNREADABLE) return fail('unreadable');
-    const added = addToDoc(cur || {}, content, { templateId });
-    if (JSON.stringify(added.doc).length > DOC_BYTES_MAX) return fail('doc-too-big');
-    added.doc._ts = Math.max(Date.now(), (Number(cur?._ts) || 0) + 1);
-    const out = commitBody(t.client, { state: added.doc, baseRev: cur?._rev || 0, baseWid: cur?._wid }, { coachUid: user.id });
-    if (out.status !== 200) return fail('write-failed');
-    audit(req, 'trainer.template.assign', { user, target: t.client, msg: via + ':added' });
-    const done = { linkId, result: 'added', routineCount: added.routineIds.length };
-    // The diary is written; failing to note the request only costs the protection against a repeat.
-    const noted = link.assigned;
-    keep(done);
-    try { if (requestId) saveDb(); } catch (error) { link.assigned = noted; console.error('trainer request id was not saved', error.message); }
-    return done;
-  }
-  const made = buildOffer(content, { templateId, templateName });
-  if (made.error) return fail(made.error);
-  const before = link.offers, noted = link.assigned;
-  link.offers = pushOffer(before, made.offer);
-  const done = { linkId, result: 'offered' };
-  keep(done);
-  try { saveDb(); } catch (error) { link.offers = before; link.assigned = noted; console.error('trainer offer was not saved', error.message); return fail('write-failed'); }
-  audit(req, 'trainer.template.assign', { user, target: client, msg: via + ':offered' });
-  return done;
-}
-// The links of a body's `linkIds` (or `toLinkIds`): a list of ids, without repeats, at most ASSIGN_MAX.
-function linkIdsOf(raw) {
-  if (!Array.isArray(raw) || !raw.length || raw.length > ASSIGN_MAX || !raw.every(x => typeof x === 'string')) return null;
-  return [...new Set(raw)];
-}
-// The routines of a managed client's diary named by `ids`, in that order, with the custom exercises they use; or an error body.
-function routinesOfDiary(client, ids) {
-  const S = readStateStrict(client.id);
-  if (S === UNREADABLE) return { fail: [503, 'unreadable', 'Дневник сейчас не читается, попробуйте позже'] };
-  if (!Array.isArray(ids) || !ids.length || !ids.every(x => typeof x === 'string')) return { fail: [400, 'routines-required', 'Выберите хотя бы одну рутину'] };
-  const have = new Map((Array.isArray(S?.routines) ? S.routines : []).filter(r => r && typeof r === 'object' && typeof r.id === 'string').map(r => [r.id, r]));
-  const picked = [...new Set(ids)].map(id => have.get(id));
-  if (picked.some(r => !r)) return { fail: [404, 'routine-gone', 'Такой рутины в дневнике подопечного нет. Подождите секунду, пока дневник сохранится, и повторите'] };
-  const content = cleanContent({ routines: picked, customEx: Array.isArray(S?.customEx) ? S.customEx : [] });
-  if (content.error) return { fail: [content.status || 400, content.error, content.text] };
-  // What the trainer wrote about this client in the notes is not handed on to a template or to another client.
-  return { content: { ...withoutNotes(content), dropped: content.dropped, unit: S?.unit === 'lb' ? 'lb' : 'kg' } };
-}
-
-// The offer `offerId` on the signed-in client's active link, taken off it; { offer, coach } or null.
-function takeOffer(user, offerId) {
-  const link = clientLink(db, user.id);
-  const at = link && ID_RE.test(offerId || '') ? (link.offers || []).findIndex(o => o && o.id === offerId) : -1;
-  if (at < 0) return null;
-  const before = link.offers;
-  const offer = before[at];
-  link.offers = before.filter((_, i) => i !== at);
-  try { saveDb(); } catch (error) { link.offers = before; throw error; }
-  return { offer, coach: db.users.find(u => u.id === link.coachUid) || null };
 }
 
 // The trainer feature's routes (docs/TRAINERS.md): roles and consent (trainers/routes.js) and the
@@ -3099,7 +2584,15 @@ function oauthRoutes() {
   };
 }
 
+// Fork: everything «Жимолость» adds to this server is in fork/ and is handed the helpers above.
+const fork = createFork({
+  db, saveDb, json, readBody, readSession, audit, auditFail, tooMany, strikeAddress, userNow, DATA, UNREADABLE, readStateStrict, readStateCached,
+  forClient, stateFile, commitState, removeAccount, publicUser, sessionCookie, nameKey, claimFirstAdmin, INVITE_ONLY,
+});
+Object.assign(THROTTLED, fork.throttled);
+
 const routes = {
+  ...fork.routes,
   // 503 rather than a flag in a 200: the container healthcheck is `wget --spider`, which reads
   // the status and nothing else, and an instance that cannot write its data directory is exactly
   // what "unhealthy" is for. The 200 keeps the shape it had, plus the flag it is now asserting.
@@ -3135,7 +2628,7 @@ const routes = {
       // `false` here the app does not ask. /api/me itself answers 401 as it always did: paired
       // phones, older apps and scripts read that status.
       signed_in: !!readSession(req),
-      ...(TELEGRAM_LOGIN ? { telegram_login: true } : {}),
+      ...fork.config(),
       // Only when on, so an instance without passwords answers exactly as it did before (#118).
       ...(PASSWORD_LOGIN ? { password_login: true } : {}),
       // Scoped tokens (Settings → API tokens), and whether /mcp is served beside the app: for a
@@ -3177,808 +2670,6 @@ const routes = {
     const { user } = s;
     const renew = s.bearer && s.kind !== 'c' && s.exp - Date.now() < SESSION_DAYS * 86400000 / 2;
     json(res, 200, { user: publicUser(user), ...(renew ? { token: makeSession(user) } : {}) });
-  },
-
-  // A training plan to hand to a friend. Whoever holds the id reads the plan, so GET needs a
-  // session but no ownership; the author's Telegram id is never part of any answer.
-  'POST /api/shares': async (req, res) => {
-    const user = readSession(req);
-    if (!user) return json(res, 401, { error: 'not signed in' });
-    if (!stateIdentityMatches(req, res, user)) return;
-    const wait = SHARE_CREATES.take(user.id);
-    if (wait) return tooMany(res, wait);
-    const body = await readBody(req);
-    if (readSession(req) !== user || !stateIdentityMatches(req, res, user)) return;
-    const bundle = checkBundle(body.bundle);
-    if (typeof bundle === 'string') return json(res, 400, { error: bundle, code: 'share-invalid' });
-    dropExpiredShares();
-    // The same plan sent again is the same link, so repeated sharing does not pile records up.
-    const text = JSON.stringify(bundle);
-    const same = db.shares.find(x => x.userId === user.id && JSON.stringify(x.bundle) === text);
-    if (same) return json(res, 200, { id: same.id, link: shareLink(same.id, SHARE_BOT, SHARE_APP), created: same.created, expires: same.expires || null });
-    if (db.shares.filter(x => x.userId === user.id).length >= SHARE_MAX_PER_USER) {
-      return json(res, 409, { error: 'too many shared plans, revoke one first', code: 'share-limit', limit: SHARE_MAX_PER_USER });
-    }
-    let id;
-    do { id = newShareId(); } while (db.shares.some(x => x.id === id));
-    const now = Date.now();
-    const share = { id, userId: user.id, author: authorName(user), created: new Date(now).toISOString(),
-      expires: SHARE_TTL_DAYS ? new Date(now + SHARE_TTL_DAYS * 86400000).toISOString() : null, opens: 0, bundle };
-    db.shares.push(share);
-    try { saveDb(); } catch (error) { db.shares.pop(); throw error; }
-    audit(req, 'share.create', { user });
-    json(res, 200, { id, link: shareLink(id, SHARE_BOT, SHARE_APP), created: share.created, expires: share.expires });
-  },
-  'GET /api/shares/{id}': async (req, res) => {
-    const user = readSession(req);
-    if (!user) return json(res, 401, { error: 'not signed in' });
-    if (!stateIdentityMatches(req, res, user)) return;
-    const wait = SHARE_READS.take(user.id);
-    if (wait) return tooMany(res, wait);
-    const share = SHARE_ID_RE.test(req.shareId || '') ? db.shares.find(x => x.id === req.shareId) : null;
-    if (!share || shareExpired(share)) return json(res, 404, { error: 'this link was revoked or has expired', code: 'share-gone' });
-    const mine = share.userId === user.id;
-    if (!mine) { share.opens = (share.opens || 0) + 1; saveSharesSoon(); }
-    json(res, 200, { id: share.id, author: share.author, created: share.created, expires: share.expires || null, mine,
-      ...(mine ? { opens: share.opens || 0 } : {}), bundle: share.bundle });
-  },
-  'DELETE /api/shares/{id}': async (req, res) => {
-    const user = readSession(req);
-    if (!user) return json(res, 401, { error: 'not signed in' });
-    if (!stateIdentityMatches(req, res, user)) return;
-    const index = SHARE_ID_RE.test(req.shareId || '') ? db.shares.findIndex(x => x.id === req.shareId) : -1;
-    if (index < 0) return json(res, 404, { error: 'this link was revoked or has expired', code: 'share-gone' });
-    if (db.shares[index].userId !== user.id) return json(res, 403, { error: 'only the author can revoke a link' });
-    const [removed] = db.shares.splice(index, 1);
-    try { saveDb(); } catch (error) { db.shares.splice(index, 0, removed); throw error; }
-    audit(req, 'share.revoke', { user });
-    json(res, 200, { ok: true });
-  },
-
-  // Trainer mode, stage 1 (TG14): a trainer reads what a client chose to open, nothing more.
-  // Every check is made on every request from db.json (no cached rights); a client is only ever
-  // addressed by the link id, and nobody's Telegram id is part of any answer.
-  'GET /api/trainer/me': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    // The client's own link stands while it is active or archived; the client sees both (and ends either).
-    const link = currentLink(db, user.id);
-    const coach = link && db.users.find(u => u.id === link.coachUid);
-    json(res, 200, {
-      consentVersion: CONSENT_VERSION,
-      trainer: isTrainer(user) ? {
-        enabled: true, since: user.trainer.since || null, limit: TRAINER_CLIENT_LIMIT, clients: activeLinks(db, user.id).length, archived: shownArchive(user).length,
-        invites: db.trainerInvites.filter(i => i.coachUid === user.id && inviteState(i) === 'open')
-          .map(i => ({ id: i.id, label: i.label || '', created: i.created, expires: i.expires }))
-      } : { enabled: false, limit: TRAINER_CLIENT_LIMIT },
-      asClient: link && coach ? { linkId: link.id, coachName: displayName(coach), grants: link.grants, consentAt: link.consentAt, status: link.status,
-        // The reason is the trainer's own note; the client is told only that there is a pause and until when.
-        ...(link.status === 'active' && pauseOf(link, trainerToday(coach)) ? { pause: { until: pauseOf(link, trainerToday(coach)).until } } : {}),
-        // Offers (section 17) only on an active link: an archived one hands the trainer nothing, offers included.
-        offers: link.status === 'active' ? (Array.isArray(link.offers) ? link.offers : []).map(o => offerSummary(o, displayName(coach))) : [] } : null
-    });
-  },
-  'PUT /api/trainer/me': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    const body = await readBody(req);
-    if (readSession(req) !== user || !stateIdentityMatches(req, res, user)) return;
-    if (typeof body.enabled !== 'boolean') return trainerFail(res, 400, 'bad-request', 'Не указано, включать ли роль тренера');
-    const before = user.trainer;
-    if (body.enabled) {
-      if (body.ageConfirmed !== true) return trainerFail(res, 400, 'age-required', 'Нужно подтвердить, что вам есть 18 лет');
-      user.trainer = { ...before, enabled: true, since: before?.since || new Date().toISOString(), ageConfirmedAt: new Date().toISOString() };
-    } else {
-      if (activeLinks(db, user.id).length) return trainerFail(res, 409, 'has-clients', 'Сначала завершите связь со всеми подопечными');
-      // Archived clients without Telegram keep a diary only this trainer reaches, so they hold the role like active ones.
-      if (archivedLinks(db, user.id).some(l => l.managed)) return trainerFail(res, 409, 'has-clients', 'Сначала удалите подопечных без Telegram из архива');
-      if (before) user.trainer = { ...before, enabled: false };
-    }
-    const invites = db.trainerInvites.filter(i => i.coachUid === user.id && inviteState(i) === 'open');
-    if (!body.enabled) invites.forEach(i => { i.revokedAt = new Date().toISOString(); });
-    // The archived Telegram clients end with the role: the client keeps their data and is free to find another trainer.
-    const archived = body.enabled ? [] : archivedLinks(db, user.id);
-    const archivedBefore = archived.map(l => JSON.stringify(l));
-    archived.forEach(l => { l.status = 'revoked'; l.revokedAt = new Date().toISOString(); l.revokedBy = 'coach'; delete l.archivedAt; delete l.offers; delete l.assigned; });
-    try { saveDb(); } catch (error) {
-      if (before) user.trainer = before; else delete user.trainer;
-      invites.forEach(i => { delete i.revokedAt; });
-      archived.forEach((l, i) => { for (const k of Object.keys(l)) delete l[k]; Object.assign(l, JSON.parse(archivedBefore[i])); });
-      throw error;
-    }
-    audit(req, body.enabled ? 'trainer.enable' : 'trainer.disable', { user });
-    json(res, 200, { ok: true, enabled: body.enabled });
-  },
-  'POST /api/trainer/invites': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    const wait = TRAINER_INVITE_CREATES.take(user.id);
-    if (wait) return tooMany(res, wait);
-    const body = await readBody(req);
-    if (readSession(req) !== user || !stateIdentityMatches(req, res, user)) return;
-    if (!isTrainer(user)) return trainerFail(res, 403, 'not-trainer', 'Сначала включите роль тренера в настройках');
-    const days = body.days === undefined ? INVITE_DEFAULT_DAYS : body.days;
-    if (!INVITE_DAYS.includes(days)) return trainerFail(res, 400, 'days-invalid', 'Срок приглашения: 1, 7 или 30 дней');
-    if (body.label !== undefined && typeof body.label !== 'string') return trainerFail(res, 400, 'bad-request', 'Метка должна быть текстом');
-    pruneInvites(db);
-    if (activeLinks(db, user.id).length >= TRAINER_CLIENT_LIMIT) {
-      audit(req, 'trainer.invite.fail', { ok: false, user, msg: 'client-limit' });
-      return trainerFail(res, 409, 'client-limit', CLIENT_LIMIT_MESSAGE, { limit: TRAINER_CLIENT_LIMIT });
-    }
-    if (db.trainerInvites.filter(i => i.coachUid === user.id && inviteState(i) === 'open').length >= INVITE_MAX_OPEN) {
-      return trainerFail(res, 409, 'invite-limit', 'Слишком много неиспользованных приглашений, отзовите лишние', { limit: INVITE_MAX_OPEN });
-    }
-    const token = newToken();
-    const now = Date.now();
-    const invite = { id: newId(), hash: hashToken(token), coachUid: user.id, label: String(body.label || '').trim().slice(0, LABEL_MAX),
-      created: new Date(now).toISOString(), expires: new Date(now + days * 86400000).toISOString() };
-    db.trainerInvites.push(invite);
-    try { saveDb(); } catch (error) { db.trainerInvites.pop(); throw error; }
-    audit(req, 'trainer.invite.create', { user });
-    json(res, 200, { id: invite.id, link: inviteLink(token, SHARE_BOT, SHARE_APP), label: invite.label, created: invite.created, expires: invite.expires });
-  },
-  'GET /api/trainer/invites': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    if (!isTrainer(user)) return trainerFail(res, 403, 'not-trainer', 'Сначала включите роль тренера в настройках');
-    json(res, 200, { invites: db.trainerInvites.filter(i => i.coachUid === user.id && inviteState(i) === 'open')
-      .map(i => ({ id: i.id, label: i.label || '', created: i.created, expires: i.expires })) });
-  },
-  'DELETE /api/trainer/invites/{id}': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    const invite = ID_RE.test(req.trainerId || '') ? db.trainerInvites.find(i => i.id === req.trainerId && i.coachUid === user.id) : null;
-    if (!invite) return trainerFail(res, 404, 'invite-gone', 'Приглашение не найдено');
-    if (invite.usedAt) return trainerFail(res, 409, 'invite-used', 'Приглашение уже принято');
-    if (!invite.revokedAt) {
-      invite.revokedAt = new Date().toISOString();
-      try { saveDb(); } catch (error) { delete invite.revokedAt; throw error; }
-      audit(req, 'trainer.invite.revoke', { user });
-    }
-    json(res, 200, { ok: true });
-  },
-  'GET /api/trainer/invites/preview': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    const wait = TRAINER_INVITE_TRIES.take(user.id);
-    if (wait) return tooMany(res, wait);
-    const found = trainerInviteFor(new URL(req.url, 'http://x').searchParams.get('t'), user);
-    if (found.fail) { audit(req, 'trainer.invite.fail', { ok: false, user, msg: found.fail.code }); return trainerFail(res, ...found.fail.args); }
-    json(res, 200, { coachName: displayName(found.coach), grants: GRANT_KEYS, consentVersion: CONSENT_VERSION, expires: found.invite.expires });
-  },
-  'POST /api/trainer/invites/accept': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    const wait = TRAINER_INVITE_TRIES.take(user.id);
-    if (wait) return tooMany(res, wait);
-    const body = await readBody(req);
-    if (readSession(req) !== user || !stateIdentityMatches(req, res, user)) return;
-    if (body.ageConfirmed !== true) return trainerFail(res, 400, 'age-required', 'Нужно подтвердить, что вам есть 18 лет');
-    const grants = checkGrants(body.grants);
-    if (typeof grants === 'string') return trainerFail(res, 400, grants, grants === 'grants-required'
-      ? 'Выберите, что открыть тренеру' : 'Статистика по мышцам открывается вместе с историей тренировок');
-    const found = trainerInviteFor(body.token, user);
-    if (found.fail) { audit(req, 'trainer.invite.fail', { ok: false, user, msg: found.fail.code }); return trainerFail(res, ...found.fail.args); }
-    const now = new Date().toISOString();
-    const link = { id: newId(), coachUid: found.coach.id, clientUid: user.id, status: 'active', grants,
-      ageConfirmedAt: now, consentAt: now, consentVersion: CONSENT_VERSION, createdAt: now };
-    // One synchronous step from the check to the write: the token burns exactly once.
-    found.invite.usedBy = user.id; found.invite.usedAt = now;
-    db.trainerLinks.push(link);
-    try { saveDb(); } catch (error) { db.trainerLinks.pop(); delete found.invite.usedBy; delete found.invite.usedAt; throw error; }
-    audit(req, 'trainer.invite.accept', { user, target: found.coach });
-    json(res, 200, { ok: true, linkId: link.id, coachName: displayName(found.coach), grants });
-  },
-  // Offers (TG14, section 17): what the trainer handed to a client who signed in with Telegram. The server only keeps and
-  // removes the offer; the client's app adds the routines to its own diary with its own PUT /api/data.
-  // The whole offer, for the client of the link it is on: the list in GET /api/trainer/me carries names only.
-  'GET /api/trainer/offers/{id}': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    const wait = TRAINER_READS.take(user.id);
-    if (wait) return tooMany(res, wait);
-    const link = clientLink(db, user.id);
-    const offer = link && ID_RE.test(req.trainerId || '') ? (link.offers || []).find(o => o && o.id === req.trainerId) : null;
-    if (!offer) return trainerFail(res, 404, 'offer-gone', 'Предложение не найдено: возможно, оно уже принято или отозвано');
-    json(res, 200, { offer: offerView(offer) });
-  },
-  'POST /api/trainer/offers/{id}/accept': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    const wait = TRAINER_WRITES.take(user.id);
-    if (wait) return tooMany(res, wait);
-    const taken = takeOffer(user, req.trainerId);
-    if (!taken) return trainerFail(res, 404, 'offer-gone', 'Предложение не найдено: возможно, оно уже принято или отозвано');
-    audit(req, 'trainer.offer.accept', { user, target: taken.coach });
-    json(res, 200, { ok: true, offer: offerView(taken.offer) });
-  },
-  'POST /api/trainer/offers/{id}/decline': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    const wait = TRAINER_WRITES.take(user.id);
-    if (wait) return tooMany(res, wait);
-    const taken = takeOffer(user, req.trainerId);
-    if (!taken) return trainerFail(res, 404, 'offer-gone', 'Предложение не найдено: возможно, оно уже принято или отозвано');
-    audit(req, 'trainer.offer.decline', { user, target: taken.coach });
-    json(res, 200, { ok: true });
-  },
-  'GET /api/trainer/clients': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    if (!isTrainer(user)) return trainerFail(res, 403, 'not-trainer', 'Сначала включите роль тренера в настройках');
-    const today = trainerToday(user);
-    // A pause that ran out keeps no note of the trainer's about it: its reason goes when the list is read.
-    const lapsed = activeLinks(db, user.id).filter(l => l.pause && !isPaused(l, today));
-    if (lapsed.length) {
-      const kept = lapsed.map(l => l.pause);
-      lapsed.forEach(l => { delete l.pause; });
-      try { saveDb(); } catch { lapsed.forEach((l, i) => { l.pause = kept[i]; }); }   // the lists are still right: isPaused says no
-    }
-    const clients = [];
-    for (const link of activeLinks(db, user.id)) {
-      const client = db.users.find(u => u.id === link.clientUid);
-      if (!client || client.disabled) continue;
-      const S = readStateStrict(client.id);
-      clients.push({ linkId: link.id, name: displayName(client), since: link.consentAt, grants: link.grants, ...clientAvatar(client, link), schedule: link.schedule || null,
-        pause: pauseOf(link, today),
-        ...(link.managed ? { managed: true, note: link.note || '' } : {}),
-        ...(S && S !== UNREADABLE ? summaryOf(S, link.grants) : {}),
-        compliance: trainerCompliance(user, link, S) });
-    }
-    // The archive: names only, no data (the trainer's access is closed until the client is restored).
-    const archived = [];
-    // No picture either: the access is closed, and the picture is the client's own to show.
-    for (const link of shownArchive(user)) {
-      const client = db.users.find(u => u.id === link.clientUid);
-      archived.push({ linkId: link.id, name: displayName(client), managed: link.managed === true, archivedAt: link.archivedAt || null,
-        archivedOn: link.archivedAt ? dateIn(link.archivedAt, user.trainer && user.trainer.tz) : null });
-    }
-    json(res, 200, { clients, archived, limit: TRAINER_CLIENT_LIMIT });
-  },
-  // The same client, as the app's own document: what GET /api/data answers, built from what the client opened (the
-  // whitelist of trimForTrainer) with the rest empty, so the ordinary app can show it read only (frontend
-  // lib/managed-mode.js, kind readonly). Nothing here writes: there is no PUT for a Telegram client's document.
-  // The revision is the real one, so the app's poll of /doc/rev works.
-  'GET /api/trainer/clients/{id}/doc': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    const wait = TRAINER_READS.take(user.id);
-    if (wait) return tooMany(res, wait);
-    const t = telegramClientTarget(req, res, user);
-    if (!t) return;
-    const S = readStateStrict(t.client.id);
-    if (S === UNREADABLE) return trainerFail(res, 503, 'unreadable', 'Данные подопечного сейчас не читаются, попробуйте позже');
-    const now = Date.now();
-    if (!(trainerReadNoted.get(t.link.id) > now - 600000)) { trainerReadNoted.set(t.link.id, now); audit(req, 'trainer.read', { user, target: t.client }); }
-    const open = trimForTrainer(S || {}, t.link.grants);
-    const state = { workouts: [], routines: [], bodyweight: [], measurements: [], customEx: [], ...open };
-    json(res, 200, { state, rev: S?._rev || 0, name: displayName(t.client), grants: t.link.grants, compliance: trainerCompliance(user, t.link, S) });
-  },
-  'GET /api/trainer/clients/{id}/doc/rev': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    const wait = TRAINER_READS.take(user.id);
-    if (wait) return tooMany(res, wait);
-    const t = telegramClientTarget(req, res, user);
-    if (!t) return;
-    const doc = readStateCached(t.client.id);
-    // The plan compliance rides on the poll (a few dozen days of arithmetic), so the read only app's tiles follow the diary.
-    json(res, 200, { rev: doc?._rev || 0, ...(doc?._wid ? { wid: doc._wid } : {}), compliance: trainerCompliance(user, t.link, doc) });
-  },
-  'GET /api/trainer/clients/{id}/data': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    if (!isTrainer(user)) return trainerFail(res, 403, 'not-trainer', 'Сначала включите роль тренера в настройках');
-    const wait = TRAINER_READS.take(user.id);
-    if (wait) return tooMany(res, wait);
-    // Another trainer's link, a client's own link and an unknown id all read the same: not there.
-    const link = ID_RE.test(req.trainerId || '') ? db.trainerLinks.find(l => l.id === req.trainerId && l.coachUid === user.id && l.status === 'active') : null;
-    const client = link && db.users.find(u => u.id === link.clientUid);
-    if (!link || !client || client.disabled) {
-      audit(req, 'trainer.denied', { ok: false, user, msg: 'no-link' });
-      return trainerFail(res, 404, 'client-gone', 'Подопечный недоступен: доступ закрыт или не открыт');
-    }
-    const S = readStateStrict(client.id);
-    if (S === UNREADABLE) return trainerFail(res, 503, 'unreadable', 'Данные подопечного сейчас не читаются, попробуйте позже');
-    const now = Date.now();
-    if (!(trainerReadNoted.get(link.id) > now - 600000)) { trainerReadNoted.set(link.id, now); audit(req, 'trainer.read', { user, target: client }); }
-    json(res, 200, { linkId: link.id, name: displayName(client), ...clientAvatar(client, link), grants: link.grants, since: link.consentAt, pause: pauseOf(link, trainerToday(user)), schedule: link.schedule || null, compliance: trainerCompliance(user, link, S), data: trimForTrainer(S || {}, link.grants) });
-  },
-  // Managed clients (TG14): a diary the trainer keeps for someone without Telegram. A profile with no way in
-  // (isManaged: sessionUser refuses it); every route here is the owning trainer's, and anything else reads as
-  // "not there". The trainer changes the diary only through applyOps, written by the same function as PUT /api/data.
-  'POST /api/trainer/managed': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    if (!isTrainer(user)) return trainerFail(res, 403, 'not-trainer', 'Сначала включите роль тренера в настройках');
-    const wait = TRAINER_MANAGED_CREATES.take(user.id);
-    if (wait) return tooMany(res, wait);
-    const body = await readBody(req);
-    const made = checkCreate(body);
-    if (made.error) return trainerFail(res, 400, made.error, made.text);
-    if (activeLinks(db, user.id).length >= TRAINER_CLIENT_LIMIT) {
-      audit(req, 'trainer.managed.fail', { ok: false, user, msg: 'client-limit' });
-      return trainerFail(res, 409, 'client-limit', CLIENT_LIMIT_MESSAGE, { limit: TRAINER_CLIENT_LIMIT });
-    }
-    const at = new Date().toISOString();
-    // The suffix keeps profile names unique (displayName drops it); nobody signs in by this name.
-    const client = { id: newManagedId(), name: made.name + ' · ' + crypto.randomBytes(4).toString('hex'), created: at, managedBy: user.id };
-    const link = { id: newId(), coachUid: user.id, clientUid: client.id, status: 'active', managed: true, note: made.note,
-      grants: { history: true, measures: true, stats: true }, ageConfirmedAt: at, consentAt: at, consentVersion: CONSENT_VERSION, createdAt: at };
-    const first = commitBody(client, { state: emptyManagedDoc(made.unit) });
-    if (first.status !== 200) return trainerFail(res, 500, 'create-failed', 'Не удалось создать подопечного, попробуйте ещё раз');
-    db.users.push(client); db.trainerLinks.push(link);
-    try { saveDb(); }
-    catch (error) {
-      db.users.pop(); db.trainerLinks.pop();
-      try { fs.unlinkSync(stateFile(client.id)); } catch { /* never written */ }
-      throw error;
-    }
-    audit(req, 'trainer.managed.create', { user, target: client });
-    json(res, 200, { linkId: link.id, name: made.name, note: made.note });
-  },
-  'GET /api/trainer/managed/{id}': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    const wait = TRAINER_READS.take(user.id);
-    if (wait) return tooMany(res, wait);
-    const t = managedTarget(req, res, user);
-    if (!t) return;
-    const S = readStateStrict(t.client.id);
-    if (S === UNREADABLE) return trainerFail(res, 503, 'unreadable', 'Дневник сейчас не читается, попробуйте позже');
-    json(res, 200, { linkId: t.link.id, name: displayName(t.client), note: t.link.note || '', managed: true, pause: pauseOf(t.link, trainerToday(user)), schedule: t.link.schedule || null, compliance: trainerCompliance(user, t.link, S), rev: S?._rev || 0, data: managedView(S || {}) });
-  },
-  'POST /api/trainer/managed/{id}/ops': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    const wait = TRAINER_WRITES.take(user.id);
-    if (wait) return tooMany(res, wait);
-    const t = managedTarget(req, res, user);
-    if (!t) return;
-    const body = await readBody(req);
-    // The await above: the link may have been deleted meanwhile.
-    if (!managedLinkFor(db, user.id, t.link.id) || !db.users.includes(t.client)) return trainerFail(res, 404, 'client-gone', 'Подопечный недоступен');
-    const cur = readStateStrict(t.client.id);
-    if (cur === UNREADABLE) return trainerFail(res, 503, 'unreadable', 'Дневник сейчас не читается, попробуйте позже');
-    const rev = cur?._rev || 0;
-    if (body.baseRev != null && body.baseRev !== rev) {
-      return trainerFail(res, 409, 'conflict', 'Дневник изменился в другом окне. Данные обновлены, повторите действие', { rev, data: managedView(cur || {}) });
-    }
-    const applied = applyOps(cur || {}, body.ops, Date.now());
-    if (applied.error) return trainerFail(res, 400, applied.error, applied.text);
-    applied.doc._ts = Math.max(Date.now(), (Number(cur?._ts) || 0) + 1);
-    const out = commitBody(t.client, { state: applied.doc, baseRev: rev, baseWid: cur?._wid }, { coachUid: user.id, ops: true });
-    if (out.status !== 200) return trainerFail(res, out.status, out.body.error === 'conflict' ? 'conflict' : 'write-failed', 'Не удалось записать, попробуйте ещё раз');
-    audit(req, 'trainer.managed.write', { user, target: t.client, msg: [...new Set(applied.changes)].join(',') });
-    json(res, 200, { ok: true, rev: out.body.rev, data: managedView(readStateStrict(t.client.id) || {}) });
-  },
-  // The whole document of a managed client, read and pushed the way the app's own sync does it (GET/PUT
-  // /api/data), so the trainer opens the client's diary in the ordinary app (frontend lib/managed-mode.js). The
-  // same revision, stamp and conflict rules: the write is commitBody, and the checks are PUT /api/data's.
-  'GET /api/trainer/managed/{id}/data': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    const wait = TRAINER_READS.take(user.id);
-    if (wait) return tooMany(res, wait);
-    const t = managedTarget(req, res, user);
-    if (!t) return;
-    const state = readStateStrict(t.client.id);
-    if (state === UNREADABLE) return trainerFail(res, 503, 'unreadable', 'Дневник сейчас не читается, попробуйте позже');
-    json(res, 200, { state: managedStateOut(forClient(state)), rev: state?._rev || 0, name: displayName(t.client) });
-  },
-  'GET /api/trainer/managed/{id}/data/rev': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    const wait = TRAINER_READS.take(user.id);
-    if (wait) return tooMany(res, wait);
-    const t = managedTarget(req, res, user);
-    if (!t) return;
-    const doc = readStateCached(t.client.id);
-    json(res, 200, { rev: doc?._rev || 0, ...(doc?._wid ? { wid: doc._wid } : {}) });
-  },
-  'PUT /api/trainer/managed/{id}/data': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    const wait = TRAINER_WRITES.take(user.id);
-    if (wait) return tooMany(res, wait);
-    const t = managedTarget(req, res, user);
-    if (!t) return;
-    const body = await readBody(req, { gzip: true });   // the app packs it as for PUT /api/data
-    // The await above: the link may have been deleted meanwhile.
-    if (!managedLinkFor(db, user.id, t.link.id) || !db.users.includes(t.client)) return trainerFail(res, 404, 'client-gone', 'Подопечный недоступен');
-    const bad = stateBodyError(body);
-    if (bad) return json(res, 400, bad);
-    body.state = managedStateIn(body.state);
-    const out = commitBody(t.client, body, { coachUid: user.id });
-    // The document of the conflict goes the way a read does: no profile id, no personal keys.
-    if (out.status === 409 && out.body.state) out.body.state = managedStateOut(out.body.state);
-    if (out.status === 200) audit(req, 'trainer.managed.write', { user, target: t.client, msg: 'document' });
-    json(res, out.status, out.body);
-  },
-  'GET /api/trainer/managed/{id}/export': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    const wait = TRAINER_READS.take(user.id);
-    if (wait) return tooMany(res, wait);
-    const t = managedTarget(req, res, user, ['active', 'archived']);   // an archived client's diary can still be saved
-    if (!t) return;
-    const S = readStateStrict(t.client.id);
-    if (S === UNREADABLE) return trainerFail(res, 503, 'unreadable', 'Дневник сейчас не читается, попробуйте позже');
-    audit(req, 'trainer.managed.export', { user, target: t.client });
-    json(res, 200, managedExport(displayName(t.client), S || {}));
-  },
-  'DELETE /api/trainer/managed/{id}': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    const t = managedTarget(req, res, user, ['active', 'archived']);   // and deleted, from the archive too
-    if (!t) return;
-    const body = await readBody(req);
-    if (body.confirm !== true) return trainerFail(res, 400, 'confirm-required', 'Подтвердите удаление подопечного и его дневника');
-    if (!managedLinkFor(db, user.id, t.link.id, ['active', 'archived'])) return trainerFail(res, 404, 'client-gone', 'Подопечный недоступен');
-    removeAccount(t.client);
-    trainerReadNoted.delete(t.link.id);
-    audit(req, 'trainer.managed.delete', { user, target: t.client });
-    json(res, 200, { ok: true });
-  },
-  // The routines of a client without Telegram, for choosing which to save as a template or copy (names only; the content is
-  // read by the server when the choice is made). A Telegram client's routines are not given to the trainer.
-  'GET /api/trainer/managed/{id}/routines': async (req, res) => {
-    const user = templateCaller(req, res, TRAINER_READS);
-    if (!user) return;
-    const t = managedTarget(req, res, user);
-    if (!t) return;
-    const S = readStateStrict(t.client.id);
-    if (S === UNREADABLE) return trainerFail(res, 503, 'unreadable', 'Дневник сейчас не читается, попробуйте позже');
-    const routines = (Array.isArray(S?.routines) ? S.routines : []).filter(r => r && typeof r === 'object' && typeof r.id === 'string')
-      .map(r => ({ id: r.id, name: String(r.name || '').slice(0, 80), exerciseCount: Array.isArray(r.ex) ? r.ex.length : 0 }));
-    json(res, 200, { routines });
-  },
-  // Templates (TG14, section 17). Only the trainer's own; the content of a template never appears in the audit log.
-  'GET /api/trainer/templates': async (req, res) => {
-    const user = templateCaller(req, res, TRAINER_READS);
-    if (!user) return;
-    const all = templatesOr503(res, user);
-    if (!all) return;
-    json(res, 200, { templates: all.map(templateSummary), limit: TEMPLATES_MAX });
-  },
-  'POST /api/trainer/templates': async (req, res) => {
-    const user = templateCaller(req, res, TRAINER_WRITES);
-    if (!user) return;
-    const body = await readBody(req);
-    const all = templatesOr503(res, user);
-    if (!all) return;
-    if (all.length >= TEMPLATES_MAX) return trainerFail(res, 409, 'templates-limit', `Можно хранить до ${TEMPLATES_MAX} шаблонов`, { limit: TEMPLATES_MAX });
-    const made = buildTemplate(body);
-    if (made.error) return trainerFail(res, made.status, made.error, made.text);
-    writeTemplates(DATA, user.id, [...all, made.template]);
-    audit(req, 'trainer.template.create', { user });
-    json(res, 200, { ok: true, template: made.template, dropped: made.dropped });
-  },
-  // A template out of the routines of a client without Telegram. A Telegram client's routines are not given to the trainer.
-  'POST /api/trainer/templates/from-client/{id}': async (req, res) => {
-    const user = templateCaller(req, res, TRAINER_WRITES);
-    if (!user) return;
-    const body = await readBody(req);
-    const t = managedClientOf(user, req.trainerId);
-    if (!t) {
-      if (ID_RE.test(req.trainerId || '') && db.trainerLinks.some(l => l.id === req.trainerId && l.coachUid === user.id && l.status === 'active' && !l.managed)) {
-        return trainerFail(res, 403, 'client-private', 'У подопечного через Telegram рутины тренеру недоступны: он может прислать их сам');
-      }
-      audit(req, 'trainer.denied', { ok: false, user, msg: 'no-managed-link' });
-      return trainerFail(res, 404, 'client-gone', 'Подопечный недоступен');
-    }
-    const all = templatesOr503(res, user);
-    if (!all) return;
-    if (all.length >= TEMPLATES_MAX) return trainerFail(res, 409, 'templates-limit', `Можно хранить до ${TEMPLATES_MAX} шаблонов`, { limit: TEMPLATES_MAX });
-    const got = routinesOfDiary(t.client, body && body.routineIds);
-    if (got.fail) return trainerFail(res, ...got.fail);
-    const { dropped: skipped, ...stored } = got.content;
-    const made = buildTemplate({ name: body.name, note: body.note, ...stored });
-    if (made.error) return trainerFail(res, made.status, made.error, made.text);
-    writeTemplates(DATA, user.id, [...all, made.template]);
-    audit(req, 'trainer.template.create', { user, target: t.client, msg: 'from-client' });
-    json(res, 200, { ok: true, template: made.template, dropped: skipped + made.dropped });
-  },
-  'GET /api/trainer/templates/{id}': async (req, res) => {
-    const user = templateCaller(req, res, TRAINER_READS);
-    if (!user) return;
-    const all = templatesOr503(res, user);
-    if (!all) return;
-    const found = all.find(x => x.id === req.trainerId);
-    if (!found) return trainerFail(res, 404, 'template-gone', 'Шаблон не найден');
-    json(res, 200, { template: found });
-  },
-  'PUT /api/trainer/templates/{id}': async (req, res) => {
-    const user = templateCaller(req, res, TRAINER_WRITES);
-    if (!user) return;
-    const body = await readBody(req);
-    const all = templatesOr503(res, user);
-    if (!all) return;
-    const at = all.findIndex(x => x.id === req.trainerId);
-    if (at < 0) return trainerFail(res, 404, 'template-gone', 'Шаблон не найден');
-    const made = changeTemplate(all[at], body);
-    if (made.error) return trainerFail(res, made.status, made.error, made.text);
-    const next = all.slice(); next[at] = made.template;
-    writeTemplates(DATA, user.id, next);
-    audit(req, 'trainer.template.update', { user });
-    json(res, 200, { ok: true, template: made.template });
-  },
-  'DELETE /api/trainer/templates/{id}': async (req, res) => {
-    const user = templateCaller(req, res, TRAINER_WRITES);
-    if (!user) return;
-    const all = templatesOr503(res, user);
-    if (!all) return;
-    if (!all.some(x => x.id === req.trainerId)) return trainerFail(res, 404, 'template-gone', 'Шаблон не найден');
-    writeTemplates(DATA, user.id, all.filter(x => x.id !== req.trainerId));
-    audit(req, 'trainer.template.delete', { user });
-    json(res, 200, { ok: true });
-  },
-  // Hand a template to clients: a copy into the diary of one without Telegram, an offer to one with Telegram.
-  'POST /api/trainer/templates/{id}/assign': async (req, res) => {
-    const user = templateCaller(req, res, TRAINER_WRITES);
-    if (!user) return;
-    const body = await readBody(req);
-    const ids = linkIdsOf(body && body.linkIds);
-    if (!ids) return trainerFail(res, 400, 'links-required', `Выберите подопечных (не больше ${ASSIGN_MAX})`);
-    const requestId = requestIdOf(body.requestId);
-    if (requestId === null) return trainerFail(res, 400, 'bad-request', 'Ключ запроса указан неверно');
-    const all = templatesOr503(res, user);
-    if (!all) return;
-    const template = all.find(x => x.id === req.trainerId);
-    if (!template) return trainerFail(res, 404, 'template-gone', 'Шаблон не найден');
-    const results = ids.map(linkId => deliverToLink(req, user, linkId, template, { templateId: template.id, templateName: template.name, requestId, scope: 't:' + template.id }));
-    json(res, 200, { ok: true, results });
-  },
-  // The same from one client without Telegram to others: the routines are read from the source diary, then handed over as a template would be.
-  'POST /api/trainer/managed/{id}/routines/copy': async (req, res) => {
-    const user = templateCaller(req, res, TRAINER_WRITES);
-    if (!user) return;
-    const body = await readBody(req);
-    const t = managedTarget(req, res, user);
-    if (!t) return;
-    const ids = linkIdsOf(body && body.toLinkIds);
-    if (!ids) return trainerFail(res, 400, 'links-required', `Выберите подопечных (не больше ${ASSIGN_MAX})`);
-    const requestId = requestIdOf(body.requestId);
-    if (requestId === null) return trainerFail(res, 400, 'bad-request', 'Ключ запроса указан неверно');
-    const got = routinesOfDiary(t.client, body.routineIds);
-    if (got.fail) return trainerFail(res, ...got.fail);
-    const names = got.content.routines.map(r => r.name);
-    const templateName = (names.length > 1 ? `${names[0]} и ещё ${names.length - 1}` : names[0]).slice(0, 60);
-    const results = ids.map(linkId => (linkId === t.link.id
-      ? { linkId, result: 'error', code: 'same-client' }
-      : deliverToLink(req, user, linkId, got.content, { templateName, via: 'copy', requestId, scope: 'c:' + t.link.id + ':' + body.routineIds.join(',') })));
-    json(res, 200, { ok: true, results, dropped: got.content.dropped });
-  },
-  // Which days this client comes, at what time, and whether to remind the trainer that morning. The trainer's own.
-  'PUT /api/trainer/links/{id}/schedule': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    const wait = TRAINER_WRITES.take(user.id);
-    if (wait) return tooMany(res, wait);
-    if (!isTrainer(user)) return trainerFail(res, 403, 'not-trainer', 'Сначала включите роль тренера в настройках');
-    const link = ID_RE.test(req.trainerId || '') ? db.trainerLinks.find(l => l.id === req.trainerId && l.status === 'active' && l.coachUid === user.id) : null;
-    if (!link) return trainerFail(res, 404, 'link-gone', 'Связь не найдена');
-    const body = await readBody(req);
-    const made = checkSchedule(body);
-    if (made.error) return trainerFail(res, 400, made.error, made.text);
-    if (!db.trainerLinks.includes(link) || link.status !== 'active') return trainerFail(res, 404, 'link-gone', 'Связь не найдена');
-    link.schedule = made.schedule;
-    // A new plan is a new day: a reminder that already went today for the old one does not hold the new one back.
-    delete link.lastRemindDate;
-    const undoZone = rememberZone(user, body);
-    try { saveDb(); } catch (error) { undoZone(); throw error; }
-    audit(req, 'trainer.schedule', { user, target: db.users.find(u => u.id === link.clientUid) });
-    json(res, 200, { schedule: link.schedule });
-  },
-  // Pause (TG14): the client stays, the place and the access stay; no reminder, and the days are not held against the
-  // client's plan (link.pauses, trainer.js pausedOn). 'until' is the last paused day, null is no end. The trainer's own.
-  'PUT /api/trainer/links/{id}/pause': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    const wait = TRAINER_WRITES.take(user.id);
-    if (wait) return tooMany(res, wait);
-    if (!isTrainer(user)) return trainerFail(res, 403, 'not-trainer', 'Сначала включите роль тренера в настройках');
-    const link = ID_RE.test(req.trainerId || '') ? db.trainerLinks.find(l => l.id === req.trainerId && l.status === 'active' && l.coachUid === user.id) : null;
-    if (!link) return trainerFail(res, 404, 'link-gone', 'Связь не найдена');
-    const body = await readBody(req);
-    const today = trainerDayFor(user, body);
-    const made = checkPause(body, today);
-    if (made.error) return trainerFail(res, 400, made.error, made.text);
-    if (!db.trainerLinks.includes(link) || link.status !== 'active') return trainerFail(res, 404, 'link-gone', 'Связь не найдена');
-    const before = JSON.stringify(link);
-    startPause(link, made, today, new Date().toISOString());
-    const undoZone = rememberZone(user, body);
-    try { saveDb(); } catch (error) { undoZone(); for (const k of Object.keys(link)) delete link[k]; Object.assign(link, JSON.parse(before)); throw error; }
-    audit(req, 'trainer.link.pause', { user, target: db.users.find(u => u.id === link.clientUid), msg: made.until || 'open' });
-    json(res, 200, { pause: pauseOf(link, today) });
-  },
-  'DELETE /api/trainer/links/{id}/pause': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    const wait = TRAINER_WRITES.take(user.id);
-    if (wait) return tooMany(res, wait);
-    if (!isTrainer(user)) return trainerFail(res, 403, 'not-trainer', 'Сначала включите роль тренера в настройках');
-    const link = ID_RE.test(req.trainerId || '') ? db.trainerLinks.find(l => l.id === req.trainerId && l.status === 'active' && l.coachUid === user.id) : null;
-    if (!link) return trainerFail(res, 404, 'link-gone', 'Связь не найдена');
-    const body = await readBody(req);
-    // The await above: the link may have been archived or ended meanwhile.
-    if (!db.trainerLinks.includes(link) || link.status !== 'active') return trainerFail(res, 404, 'link-gone', 'Связь не найдена');
-    const today = trainerDayFor(user, body);
-    const was = pauseOf(link, today);
-    const before = JSON.stringify(link);
-    endPause(link, today);
-    const undoZone = rememberZone(user, body);
-    try { saveDb(); } catch (error) { undoZone(); for (const k of Object.keys(link)) delete link[k]; Object.assign(link, JSON.parse(before)); throw error; }
-    if (was) audit(req, 'trainer.link.resume', { user, target: db.users.find(u => u.id === link.clientUid) });
-    json(res, 200, { pause: null });
-  },
-  // Archive (TG14): the place is freed, the trainer's access closes (every client route reads "not there") until the
-  // link is restored. The client's data stays where it was. For a client with Telegram the link stands (the client
-  // sees it and can end it); a managed client's diary can still be exported or deleted by its trainer.
-  'POST /api/trainer/links/{id}/archive': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    const wait = TRAINER_WRITES.take(user.id);
-    if (wait) return tooMany(res, wait);
-    if (!isTrainer(user)) return trainerFail(res, 403, 'not-trainer', 'Сначала включите роль тренера в настройках');
-    const link = ID_RE.test(req.trainerId || '') ? db.trainerLinks.find(l => l.id === req.trainerId && l.status === 'active' && l.coachUid === user.id) : null;
-    if (!link) return trainerFail(res, 404, 'link-gone', 'Связь не найдена');
-    const body = await readBody(req);
-    if (shownArchive(user).length >= ARCHIVE_LIMIT) return trainerFail(res, 409, 'archive-limit', 'В архиве слишком много подопечных, удалите ненужных', { limit: ARCHIVE_LIMIT });
-    const before = JSON.stringify(link);
-    if (!db.trainerLinks.includes(link) || link.status !== 'active') return trainerFail(res, 404, 'link-gone', 'Связь не найдена');
-    archiveLink(link, trainerDayFor(user, body), new Date().toISOString());
-    const undoZone = rememberZone(user, body);
-    try { saveDb(); } catch (error) { undoZone(); for (const k of Object.keys(link)) delete link[k]; Object.assign(link, JSON.parse(before)); throw error; }
-    trainerReadNoted.delete(link.id);
-    audit(req, 'trainer.link.archive', { user, target: db.users.find(u => u.id === link.clientUid) });
-    tellClient(link, lifecycleNotice('archive', displayName(user)));
-    json(res, 200, { ok: true, archivedAt: link.archivedAt });
-  },
-  'POST /api/trainer/links/{id}/restore': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    const wait = TRAINER_WRITES.take(user.id);
-    if (wait) return tooMany(res, wait);
-    if (!isTrainer(user)) return trainerFail(res, 403, 'not-trainer', 'Сначала включите роль тренера в настройках');
-    const link = ID_RE.test(req.trainerId || '') ? db.trainerLinks.find(l => l.id === req.trainerId && l.status === 'archived' && l.coachUid === user.id) : null;
-    if (!link) return trainerFail(res, 404, 'link-gone', 'Связь не найдена');
-    const body = await readBody(req);
-    if (!db.trainerLinks.includes(link) || link.status !== 'archived') return trainerFail(res, 404, 'link-gone', 'Связь не найдена');
-    // The client agreed to what the consent said then; a text that changed since needs a new invitation (not for a client
-    // without Telegram: there is nobody to ask).
-    if (!consentCurrent(link)) return trainerFail(res, 409, 'consent-outdated', 'Подопечному нужно заново принять приглашение. Завершите связь и отправьте новое приглашение.');
-    // The place is taken again: the same limit, the same words as for a new client. Checked after the await and with
-    // nothing awaited between here and the change, so two restores at once cannot both take the last place.
-    if (activeLinks(db, user.id).length >= TRAINER_CLIENT_LIMIT) {
-      audit(req, 'trainer.link.fail', { ok: false, user, msg: 'client-limit' });
-      return trainerFail(res, 409, 'client-limit', CLIENT_LIMIT_MESSAGE, { limit: TRAINER_CLIENT_LIMIT });
-    }
-    const before = JSON.stringify(link);
-    restoreLink(link, trainerDayFor(user, body));
-    const undoZone = rememberZone(user, body);
-    try { saveDb(); } catch (error) { undoZone(); for (const k of Object.keys(link)) delete link[k]; Object.assign(link, JSON.parse(before)); throw error; }
-    audit(req, 'trainer.link.restore', { user, target: db.users.find(u => u.id === link.clientUid) });
-    tellClient(link, lifecycleNotice('restore', displayName(user)));
-    json(res, 200, { ok: true });
-  },
-  'DELETE /api/trainer/links/{id}': async (req, res) => {
-    const user = trainerCaller(req, res);
-    if (!user) return;
-    // Either side ends an active link; an archived one too (the client's way out, the trainer's way to clear the archive).
-    const link = ID_RE.test(req.trainerId || '') ? db.trainerLinks.find(l => l.id === req.trainerId && (l.status === 'active' || l.status === 'archived')
-      && (l.coachUid === user.id || l.clientUid === user.id)) : null;
-    if (!link) return trainerFail(res, 404, 'link-gone', 'Связь не найдена');
-    if (link.managed) return trainerFail(res, 409, 'managed-link', 'Подопечный без Telegram удаляется целиком: откройте его и выберите «Удалить подопечного»');
-    const was = { status: link.status, archivedAt: link.archivedAt, pause: link.pause, offers: link.offers, assigned: link.assigned };
-    link.status = 'revoked'; link.revokedAt = new Date().toISOString(); link.revokedBy = link.clientUid === user.id ? 'client' : 'coach';
-    // Nothing offered to the client stays on an ended link (templates, section 17).
-    delete link.archivedAt; delete link.pause; delete link.offers; delete link.assigned;
-    try { saveDb(); } catch (error) {
-      link.status = was.status; delete link.revokedAt; delete link.revokedBy;
-      if (was.archivedAt) link.archivedAt = was.archivedAt;
-      if (was.pause) link.pause = was.pause;
-      if (was.offers) link.offers = was.offers;
-      if (was.assigned) link.assigned = was.assigned;
-      throw error;
-    }
-    trainerReadNoted.delete(link.id);
-    audit(req, 'trainer.link.revoke', { user, msg: link.revokedBy });
-    json(res, 200, { ok: true });
-  },
-
-  // Preferences are stored on the Telegram-bound account, never on a caller-supplied chat id.
-  'GET /api/telegram/notifications': async (req, res) => {
-    const user = readSession(req);
-    if (!user) return json(res, 401, { error: 'not signed in' });
-    if (!stateIdentityMatches(req, res, user)) return;
-    if (!TELEGRAM_LOGIN || !user.telegramId) return json(res, 403, { error: 'Telegram notifications are unavailable' });
-    json(res, 200, { preferences: publicNotificationPreferences(user) });
-  },
-  'PUT /api/telegram/notifications': async (req, res) => {
-    const user = readSession(req);
-    if (!user) return json(res, 401, { error: 'not signed in' });
-    if (!stateIdentityMatches(req, res, user)) return;
-    if (!TELEGRAM_LOGIN || !user.telegramId) return json(res, 403, { error: 'Telegram notifications are unavailable' });
-    const body = await readBody(req);
-    if (readSession(req) !== user || !stateIdentityMatches(req, res, user)) return;
-    if (!validNotificationPreferences(body)) return json(res, 400, { error: 'invalid notification preferences' });
-    const previous = user.telegramNotifications;
-    const next = {
-      ...(previous && typeof previous === 'object' && !Array.isArray(previous) ? previous : {}),
-      workoutUpdates: body.workoutUpdates,
-      weeklySummary: body.weeklySummary,
-      timezone: body.timezone,
-    };
-    user.telegramNotifications = next;
-    try { saveDb(); }
-    catch (error) { user.telegramNotifications = previous; throw error; }
-    json(res, 200, { preferences: publicNotificationPreferences(user) });
-  },
-
-  // The signed Telegram identity is a way into its own profile. Never link by a display
-  // name, e-mail, client uid, existing browser session, or unverified initDataUnsafe.
-  // This route intentionally keeps the normal same-origin CSRF policy.
-  'POST /api/telegram/login': async (req, res) => {
-    if (!TELEGRAM_LOGIN) return json(res, 403, { error: 'Telegram sign-in is unavailable', code: 'telegram-unavailable' });
-    const body = await readBody(req);
-    let identity;
-    try {
-      identity = await validateTelegramInitData(body.initData, TELEGRAM_BOT_TOKEN);
-    } catch (error) {
-      if (!(error instanceof TelegramAuthError)) throw error;
-      strikeAddress(req, 'telegram');
-      auditFail(req, 'auth.telegram.fail', { ok: false, msg: error.code });
-      return json(res, 401, { error: 'Telegram authentication failed', code: 'telegram-auth' });
-    }
-    const telegramId = String(identity.user.id);
-    const telegramProfile = { telegramUsername: identity.user.username || '', telegramPhotoUrl: identity.user.photo_url || '',
-      telegramLang: telegramLangCode(identity.user.language_code) };
-    if (telegramAllowlist.ids.size && !telegramAllowlist.ids.has(telegramId)) {
-      auditFail(req, 'auth.telegram.denied', { ok: false, msg: 'not-allowed' });
-      return json(res, 403, { error: 'Telegram account is not allowed', code: 'telegram-forbidden' });
-    }
-    // No await from identity lookup through save: concurrent first logins cannot create
-    // two records for the same Telegram identity. Ambiguous stored links fail closed.
-    const matches = db.users.filter(user => user.telegramId != null && String(user.telegramId) === telegramId);
-    if (matches.length > 1) return json(res, 403, { error: 'Telegram account is unavailable', code: 'telegram-forbidden' });
-    let user = matches[0];
-    if (user?.disabled) {
-      audit(req, 'auth.telegram.denied', { ok: false, user, msg: 'account-disabled' });
-      return json(res, 403, { error: 'this account has been disabled', code: 'disabled' });
-    }
-    if (!user) {
-      // An explicit allowlist grants admission, not admin. An empty list must not bypass
-      // INVITE_ONLY. Existing linked users can still sign in without making a new account.
-      if (INVITE_ONLY && !telegramAllowlist.ids.has(telegramId)) {
-        return json(res, 403, { error: 'Telegram sign-up requires an administrator allowlist', code: 'invite' });
-      }
-      const base = identity.user.first_name.normalize('NFKC')
-        .replace(/[^\p{L}\p{N} ._-]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 40) || 'Telegram';
-      const taken = candidate => db.users.some(existing => nameKey(existing.name) === nameKey(candidate)
-        || existing.email === nameKey(candidate));
-      let name = base;
-      if (taken(name)) name = `${base.slice(0, 16)} · ${telegramId}`;
-      while (taken(name)) name = `${base.slice(0, 25)} · ${crypto.randomBytes(4).toString('hex')}`;
-      user = { id: crypto.randomBytes(12).toString('base64url'), name,
-        created: new Date().toISOString(), telegramId, ...telegramProfile };
-      // Passkeys are separate records in db.creds; Telegram sign-up creates none.
-      claimFirstAdmin(req, user);
-      db.users.push(user);
-      saveDb();
-      audit(req, 'auth.telegram.register', { user });
-    }
-    // Refresh only this signed identity's metadata; names never grant/link accounts or roles.
-    if (user.telegramUsername !== telegramProfile.telegramUsername || user.telegramPhotoUrl !== telegramProfile.telegramPhotoUrl
-      || (telegramProfile.telegramLang && user.telegramLang !== telegramProfile.telegramLang)) {
-      // A missing language_code keeps the last known one instead of erasing it.
-      if (!telegramProfile.telegramLang) delete telegramProfile.telegramLang;
-      const previous = { telegramUsername: user.telegramUsername, telegramPhotoUrl: user.telegramPhotoUrl, telegramLang: user.telegramLang };
-      Object.assign(user, telegramProfile);
-      try { saveDb(); } catch (error) { Object.assign(user, previous); throw error; }
-    }
-    audit(req, 'auth.telegram.ok', { user });
-    json(res, 200, { user: publicUser(user) }, { 'Set-Cookie': sessionCookie(user) });
   },
 
   'POST /api/register/options': async (req, res) => {
@@ -4503,7 +3194,6 @@ const routes = {
   'GET /api/data': async (req, res) => {
     const user = readSession(req);
     if (!user) return json(res, 401, { error: 'not signed in' });
-    if (!stateIdentityMatches(req, res, user)) return;
     const state = readStateStrict(user.id);
     if (state === UNREADABLE) { console.error('state file unreadable for', user.id); return json(res, 503, { error: 'state unreadable' }); }
     notePull(user);
@@ -4518,7 +3208,6 @@ const routes = {
   'GET /api/data/rev': async (req, res) => {
     const user = readSession(req);
     if (!user) return json(res, 401, { error: 'not signed in' });
-    if (!stateIdentityMatches(req, res, user)) return;
     const doc = readStateCached(user.id);
     json(res, 200, { rev: doc?._rev || 0, ...(doc?._wid ? { wid: doc._wid } : {}) });
   },
@@ -4549,13 +3238,34 @@ const routes = {
   'PUT /api/data': async (req, res) => {
     const user = readSession(req);
     if (!user) return json(res, 401, { error: 'not signed in' });
-    if (!stateIdentityMatches(req, res, user)) return;
     const body = await readBody(req, { gzip: true });
     // The upload awaited: the account may have been deleted meanwhile (removeAccount), and a write
     // now would put its whole history back on disk with no profile left to remove it.
     if (readSession(req) !== user) return json(res, 401, { error: 'not signed in' });
-    const bad = stateBodyError(body);
-    if (bad) return json(res, 400, bad);
+    if (!body.state || typeof body.state !== 'object') return json(res, 400, { error: 'state required' });
+    // An object with nothing of the profile in it empties the document with the counter left
+    // intact: what lands on disk is `{"_rev":n+1}`, every routine, workout and weigh-in gone, and
+    // the next poll reports a revision the client accepts as its own. `_rev` and `_ts` do not
+    // count towards "something of the profile" — both are bookkeeping this route writes or echoes
+    // itself, so `{}` and `{"_rev":5}` are the same push and get the same refusal. Nothing
+    // shipped sends either: the web and mobile clients push a state built on DEF
+    // (frontend/src/store/useStore.js), which always carries its keys. An array is a document
+    // loss of its own and is left to the `invalid state` check below, which already refuses it.
+    if (!Array.isArray(body.state) && !Object.keys(body.state).some(k => k !== '_rev' && k !== '_ts')) {
+      return json(res, 400, { error: 'state required' });
+    }
+    // The reminder tick and the admin routes iterate these two on the server's side, so a truthy
+    // non-array would throw there on every pass for as long as it sat on disk. Absent or null is
+    // fine — every client fills its own defaults. An array is `typeof 'object'` but no document:
+    // `_rev` set on it is dropped by JSON.stringify, so the file would read back as rev 0 while
+    // the response claimed the next revision.
+    const list = v => v == null || Array.isArray(v);
+    if (Array.isArray(body.state) || !list(body.state.workouts) || !list(body.state.routines)) return json(res, 400, { error: 'invalid state' });
+    // The same readers walk every entry (`w.d`, `w.name`). They skip what is not an entry now
+    // (`records` above), but nothing should be storing one. Dropped, not refused:
+    // such an entry carries nothing worth keeping, whereas a 400 would strand a client whose own
+    // copy is already malformed — it keeps re-sending the same document and never syncs again.
+    for (const k of ['workouts', 'routines']) if (Array.isArray(body.state[k])) body.state[k] = records(body.state[k]);
     // Conditional write: a `baseRev` that is not the current revision means this client last
     // read an older document — another device has written since — and the copy it is about to
     // push would silently drop that write. The current document travels back with the 409, so
@@ -4563,8 +3273,20 @@ const routes = {
     // before revisions, or a deliberate replace such as a backup import) overwrites, as before.
     // readState and atomicWrite are synchronous with nothing awaited between them, so the
     // compare-and-write is atomic for this process.
-    const out = commitBody(user, body);
-    json(res, out.status, out.body);
+    const cur = readStateStrict(user.id);
+    if (cur === UNREADABLE) { console.error('state file unreadable for', user.id); return json(res, 503, { error: 'state unreadable' }); }
+    const curRev = cur?._rev || 0;
+    // `_rev` is a counter, so after the data directory went back in time (a restored backup, a
+    // write lost to a power cut) the same number names a different document. Every write also gets
+    // a write id (`_wid`) and keeps its ancestors' (`_wids`): a client quoting the id it last saw
+    // (`baseWid`) is refused when the stored document is not that one, whatever the numbers say,
+    // and a client reading a document can tell whether it descends from its own (useStore pullState).
+    if ((body.baseRev != null && body.baseRev !== curRev) ||
+        (body.baseRev != null && typeof body.baseWid === 'string' && cur?._wid && body.baseWid !== cur._wid)) {
+      return json(res, 409, { error: 'conflict', rev: curRev, state: forClient(cur) });
+    }
+    const done = commitState(user.id, cur, body.state, { overRead: body.baseRev != null && body.baseRev === curRev, stamped: body.stamped === true });
+    json(res, done.status, done.body);
   },
 
   'GET /api/push/public-key': async (req, res) => json(res, 200, { key: vapid.publicKey }),
@@ -4712,7 +3434,7 @@ const routes = {
       return {
         id: u.id, name: u.name, created: u.created || null,
         disabled: !!u.disabled, admin: isAdmin(u), owner: isOwner(u), invitedBy: u.invitedBy || null,
-        ...(isManaged(u) ? { managed: true, managedBy: u.managedBy } : {}),
+        ...fork.adminUser(u),
         workouts: workouts.length,
         ...(view ? { lastWorkout: last ? last.d : null } : {}),
         lastSync: lastSyncOf(u, S),
@@ -4978,7 +3700,6 @@ const routes = {
 // A job that was running when the process died is not coming back; say so rather than leaving
 // a spinner that never resolves.
 coachJobs.recoverOnBoot();
-{ const p = coachConfig.freeProblem(); if (p) console.error('coach: switched off, ' + p); }
 // A ready proposal is the one Coach event worth a notification. Failures and "nothing to
 // change" stay silent on purpose (FR-38/E4).
 coachJobs.setProposalHook((uid, pending) => {
@@ -5062,25 +3783,6 @@ const server = http.createServer(async (req, res) => {
   // above stays a plain lookup, and so csrfOk and the catch-all see one name for every file.
   const mm = /^\/api\/media\/([0-9a-f]{64})$/.exec(url.pathname);
   if (mm) { key = req.method + ' /api/media/{hash}'; req.mediaHash = mm[1]; }
-  const sm = /^\/api\/shares\/([^/]+)$/.exec(url.pathname);
-  if (sm) { key = req.method + ' /api/shares/{id}'; req.shareId = sm[1]; }
-  const tm = /^\/api\/trainer\/(invites|links)\/([^/]+)$/.exec(url.pathname);
-  if (tm && req.method === 'DELETE') { key = 'DELETE /api/trainer/' + tm[1] + '/{id}'; req.trainerId = tm[2]; }
-  const ts = /^\/api\/trainer\/links\/([^/]+)\/(schedule|pause|archive|restore)$/.exec(url.pathname);
-  if (ts) { key = req.method + ' /api/trainer/links/{id}/' + ts[2]; req.trainerId = ts[1]; }
-  const td = /^\/api\/trainer\/clients\/([^/]+)\/(doc|doc\/rev)$/.exec(url.pathname);
-  if (td) { key = req.method + ' /api/trainer/clients/{id}/' + td[2]; req.trainerId = td[1]; }
-  const tc = /^\/api\/trainer\/clients\/([^/]+)\/data$/.exec(url.pathname);
-  if (tc) { key = req.method + ' /api/trainer/clients/{id}/data'; req.trainerId = tc[1]; }
-  const tg = /^\/api\/trainer\/managed\/([^/]+)(?:\/(ops|export|data|data\/rev|routines|routines\/copy))?$/.exec(url.pathname);
-  if (tg) { key = req.method + ' /api/trainer/managed/{id}' + (tg[2] ? '/' + tg[2] : ''); req.trainerId = tg[1]; }
-  // Templates and offers (TG14, section 17): the id in the path is a template, a link or an offer.
-  const tf = /^\/api\/trainer\/templates\/from-client\/([^/]+)$/.exec(url.pathname);
-  const tt = !tf && /^\/api\/trainer\/templates\/([^/]+)(?:\/(assign))?$/.exec(url.pathname);
-  if (tf) { key = req.method + ' /api/trainer/templates/from-client/{id}'; req.trainerId = tf[1]; }
-  else if (tt) { key = req.method + ' /api/trainer/templates/{id}' + (tt[2] ? '/' + tt[2] : ''); req.trainerId = tt[1]; }
-  const to = /^\/api\/trainer\/offers\/([^/]+)(?:\/(accept|decline))?$/.exec(url.pathname);
-  if (to) { key = req.method + ' /api/trainer/offers/{id}' + (to[2] ? '/' + to[2] : ''); req.trainerId = to[1]; }
   // The library's templates, the same way: an item id, a shared file, a person to ban.
   const lm = /^\/api\/shared\/media\/([0-9a-f]{64})$/.exec(url.pathname);
   if (lm) { key = req.method + ' /api/shared/media/{hash}'; req.mediaHash = lm[1]; }
@@ -5090,9 +3792,10 @@ const server = http.createServer(async (req, res) => {
   if (lc) { key = req.method + ' /api/calendar/{token}.ics'; req.calToken = lc[1]; }
   const lu = /^\/api\/admin\/users\/([A-Za-z0-9_-]{1,64})\/sharing$/.exec(url.pathname);
   if (lu) { key = req.method + ' /api/admin/users/{uid}/sharing'; req.targetUid = lu[1]; }
+  key = fork.routeKey(req, url.pathname) || key;   // Fork: its own routes with an id in the path
   const handler = routes[key];
   if (!handler) return json(res, 404, { error: 'not found' });
-  if (TELEGRAM_ONLY && TELEGRAM_ONLY_REFUSED.has(key)) return json(res, 403, { error: 'sign-in is only through Telegram', code: 'telegram-only' });
+  if (fork.refuse(req, res, key)) return;          // Fork: no way in but Telegram, and never another account's diary
   if (OIDC_ONLY_SIGNUPS.has(key) && oidcOnlyRefused(res, null)) return;
   if (!csrfOk(req, key)) {
     // A Bearer that does not verify and no cookie beside it: nothing ambient is in play, the caller

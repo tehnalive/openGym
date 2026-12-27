@@ -51,18 +51,20 @@ export const HTTP_PROVIDERS = Object.freeze({
     keyPlaceholder: 'sk-…',
     keyUrl: 'https://platform.minimax.io/user-center/basic-information/interface-key'
   }),
-  // Fork: the Telegram build's provider, in place of upstream's PKCE sign-in one. `serverOnly`: the key lives in the server's environment
-  // (OPENROUTER_API_KEY) and nowhere else, so a phone with its own key never offers it and the
-  // admin card has no key field for it. The model comes from OPENROUTER_MODEL; defaultModel is
-  // the free model checked against openrouter.ai/api/v1/models on 2026-10-30 (docs/telegram/COACH.md).
+  // One sign-in for Claude, GPT, Gemini and the rest, through OpenRouter's own OAuth PKCE flow:
+  // the person approves openGym on openrouter.ai and gets back an API key of their own, billed to
+  // their OpenRouter credits (core/openrouter-oauth.js). A pasted key works the same.
   openrouter: Object.freeze({
-    label: 'OpenRouter', runtime: 'HTTPS', http: true, serverOnly: true, envKey: true,
-    // Answers pass the on-topic guard (core/pipeline.js `guard`): the flag, the fixed refusal.
-    guarded: true,
+    label: 'OpenRouter', runtime: 'HTTPS', http: true,
     apiKeyEnv: 'OPENROUTER_API_KEY', oauthEnv: null,
     defaultBase: 'https://openrouter.ai/api/v1',
-    defaultModel: 'nvidia/nemotron-3.5-super-vl:free',
-    keyPlaceholder: 'sk-or-…'
+    // OpenRouter's own router: picks a capable model per request, so a fresh sign-in just works.
+    defaultModel: 'openrouter/auto',
+    keyPlaceholder: 'sk-or-…',
+    keyUrl: 'https://openrouter.ai/settings/keys',
+    keyPattern: /^sk-or-(?:v\d+-)?[A-Za-z0-9]{20,}$/,
+    signIn: 'pkce',
+    web: true
   }),
   // Ollama, LM Studio, vLLM, OpenRouter, a corporate gateway: anything that serves the
   // Chat Completions shape. The base URL is the whole configuration; a key is optional
@@ -76,8 +78,7 @@ export const HTTP_PROVIDERS = Object.freeze({
   })
 });
 
-// What a phone with its own key may pick from: the server-only providers stay out of its list.
-export const HTTP_PROVIDER_IDS = Object.freeze(Object.keys(HTTP_PROVIDERS).filter(id => !HTTP_PROVIDERS[id].serverOnly));
+export const HTTP_PROVIDER_IDS = Object.freeze(Object.keys(HTTP_PROVIDERS));
 
 /** The provider a pasted key belongs to, by its shape, or null. Only a hint for the setup screen:
  *  the Test button is what proves a key. */

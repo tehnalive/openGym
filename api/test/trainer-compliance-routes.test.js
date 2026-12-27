@@ -12,7 +12,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { boundPort } from './helpers.mjs';
-import { addDays } from '../trainer.js';
+import { addDays } from '../fork/trainer.js';
 
 const API = fileURLToPath(new URL('../', import.meta.url));
 const TOKEN = '123456789:synthetic_telegram_test_token_not_a_secret';

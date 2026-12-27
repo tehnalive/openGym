@@ -14,7 +14,6 @@ import { disconnectSession, PROVIDER as CHATGPT } from './adapters/chatgpt.js';
 import { canDropPrivileges, privilegeRefusal } from './adapters/spawn.js';
 import { DATA_CATEGORIES } from './core/payload.js';
 import { validateBaseUrl, validateHeaders, baseUrlFor } from './core/providers.js';
-import { providerNotice } from './messages.js';
 
 // Job failures the user sees, in the app's own voice. The raw provider detail never reaches
 // them — it goes to the admin card, which is where someone can act on it (FR-47).
@@ -59,9 +58,6 @@ export function coachRoutes({ json, readBody, readSession, requireAdmin }) {
       if (!readSession(req)) return json(res, 401, { error: 'not signed in' });
       const cfg = cfgStore.load();
       json(res, 200, {
-        // Instance-specific words about where the data goes (api/coach/messages.js); null for a
-        // provider the app's own consent text already describes. Never the key or the base URL.
-        notice: providerNotice(cfg.provider, cfgStore.modelFor(cfg)),
         provider: cfg.provider,
         providerLabel: cfgStore.providerMeta(cfg).label,
         // Where an HTTPS provider's requests go, host only: the app asks once per provider and
@@ -222,18 +218,14 @@ export function coachRoutes({ json, readBody, readSession, requireAdmin }) {
         provider: cfg.provider,
         providers: Object.entries(cfgStore.PROVIDERS).map(([id, p]) => ({
           id, label: p.label, runtime: p.runtime,
-          // A key that lives in the server's environment is not one the card can paste.
-          setupToken: !!p.setupToken, deviceLogin: !!p.deviceLogin, apiKey: !!p.apiKeyEnv && !p.envKey, envKey: p.envKey ? p.apiKeyEnv : null,
+          setupToken: !!p.setupToken, deviceLogin: !!p.deviceLogin, apiKey: !!p.apiKeyEnv,
           http: !!p.http, baseUrl: !!p.baseUrl, keyOptional: !!p.keyOptional, keyPlaceholder: p.keyPlaceholder || null,
           defaultModel: p.defaultModel || null,
           keyUrl: p.keyUrl || null, signIn: p.signIn || null, web: !!p.web, oauth: !!p.oauthEnv && !p.setupToken,
           // Which providers already hold a key — so switching chips is visibly not a reset.
-          connected: p.envKey ? !!(process.env[p.apiKeyEnv] || '').trim() : !!(cfgStore.authFor(cfg, id) && cfgStore.authFor(cfg, id).data)
+          connected: !!(cfgStore.authFor(cfg, id) && cfgStore.authFor(cfg, id).data)
         })),
         model: cfgStore.modelFor(cfg),
-        // Why the configured models are refused (not free while only-free is on), or null.
-        configProblem: cfgStore.freeProblem(cfg),
-        onlyFree: cfg.provider === 'openrouter' ? cfgStore.onlyFree() : null,
         models: cfg.models,
         baseUrl: cfgStore.providerMeta(cfg).http ? baseUrlFor(cfg.provider, cfg) : null,
         // Extra static headers this endpoint is called with (compatible endpoints only).
@@ -242,8 +234,6 @@ export function coachRoutes({ json, readBody, readSession, requireAdmin }) {
         headers: cfgStore.providerMeta(cfg).http ? (cfgStore.optionsFor(cfg).headers || null) : null,
         knownModels: check.models || null,
         caps: cfg.caps,
-        capsEffective: cfgStore.effectiveCaps(cfg),
-        capsCeiling: cfgStore.capCeilings(),
         maxMessageLen: cfg.maxMessageLen,
         maxOutputTokens: cfg.maxOutputTokens,
         community: !!cfg.community,
@@ -259,8 +249,6 @@ export function coachRoutes({ json, readBody, readSession, requireAdmin }) {
           const meta = cfgStore.providerMeta(cfg);
           const rec = cfgStore.authFor(cfg);
           if (!meta.oauthEnv && !meta.apiKeyEnv) return { state: 'not-required' };
-          // Env-held key: present or not, nothing else to say about it.
-          if (meta.envKey) return cfgStore.credentialFor(null).ok ? { state: 'connected', type: 'apikey', account: 'server environment', connectedAt: null } : { state: 'none' };
           if (!rec || !rec.data) return { state: meta.keyOptional ? 'optional' : 'none' };
           if (!cfgStore.decrypt(rec.data)) return { state: 'unreadable' };
           return { state: 'connected', type: rec.type || null, account: rec.account || null, connectedAt: rec.connectedAt || null };
@@ -296,10 +284,6 @@ export function coachRoutes({ json, readBody, readSession, requireAdmin }) {
       if (body.model !== undefined) {
         patch.models = { ...current.models };
         if (body.model) patch.models[target] = String(body.model).slice(0, 80); else delete patch.models[target];
-      }
-      // Only free models: a paid id is refused here, where it would be stored, not just at send time.
-      if (body.model && target === 'openrouter' && cfgStore.onlyFree() && !cfgStore.isFreeModel(String(body.model).trim())) {
-        return json(res, 400, { error: 'only free models are allowed (OPENROUTER_ONLY_FREE): the id must end in :free, or be openrouter/free' });
       }
       if (body.baseUrl !== undefined) {
         if (!cfgStore.PROVIDERS[target].baseUrl) return json(res, 400, { error: `${target} has a fixed endpoint` });
@@ -404,7 +388,6 @@ export function coachRoutes({ json, readBody, readSession, requireAdmin }) {
       const provider = body.provider !== undefined ? String(body.provider) : cfg.provider;
       if (!cfgStore.PROVIDERS[provider]) return json(res, 400, { error: 'unknown provider' });
       const meta = cfgStore.PROVIDERS[provider];
-      if (meta.envKey) return json(res, 400, { error: `the ${provider} key is set in the server environment (${meta.apiKeyEnv}), not here` });
       const type = String(body.type || '');
       const envVar = (type === 'cli-token' || type === 'oauth') ? meta.oauthEnv
         : type === 'apikey' ? meta.apiKeyEnv : null;

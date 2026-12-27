@@ -10,7 +10,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 import { boundPort } from './helpers.mjs';
-import { applyOps, applyCoachMarks, checkCreate, managedView, managedExport, hasDiary } from '../trainer-managed.js';
+import { applyOps, applyCoachMarks, checkCreate, managedView, managedExport, hasDiary } from '../fork/trainer-managed.js';
 
 const API = fileURLToPath(new URL('../', import.meta.url));
 const TOKEN = '123456789:synthetic_telegram_test_token_not_a_secret';

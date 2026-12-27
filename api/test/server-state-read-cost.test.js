@@ -177,11 +177,7 @@ test('the three hot-path state reads all go through readStateCached', () => {
   // thing, uncached.
   // (readStateStrict: a file that cannot be read is a 503, not an empty profile.)
   assert.match(handler('GET /api/data'), /readStateStrict\(user\.id\)/);
-  // PUT hands the write to commitBody (shared with the trainer's writes to a managed client), which reads uncached.
-  assert.match(handler('PUT /api/data'), /commitBody\(user, body\)/);
-  const at = src.indexOf('function commitBody(');
-  const commit = src.slice(at, src.indexOf('\n}\n', at));
-  assert.match(commit, /readStateStrict\(user\.id\)/);
+  assert.match(handler('PUT /api/data'), /readStateStrict\(user\.id\)/);
 });
 
 test('writeStateAs, commitState and removeAccount evict both stateCache and stateSummaries', () => {

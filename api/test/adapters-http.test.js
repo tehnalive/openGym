@@ -889,7 +889,7 @@ test('Open WebUI: a 405 for the versioned path tries the bare one, and SPA HTML 
 test('OpenRouter: its own base, attribution headers, the web plugin only when asked, prices from the listing', async () => {
   const openrouter = (await import('../coach/core/adapters/openrouter.js')).default;
   const f = fakeFetch([ok({ choices: [{ message: { content: ANSWER, annotations: [{ type: 'url_citation', url_citation: { url: 'https://example.org/p', title: 'P' } }] }, finish_reason: 'stop' }] })]);
-  const r = await openrouter.invoke({ cfg: {}, prompt: 'P', env: { OPENROUTER_API_KEY: 'sk-or-v1-x' }, fetch: f, web: true, model: 'openrouter/auto' });   // Fork: the table's default is the server's free model
+  const r = await openrouter.invoke({ cfg: {}, prompt: 'P', env: { OPENROUTER_API_KEY: 'sk-or-v1-x' }, fetch: f, web: true });
   assert.equal(r.code, 0, r.stderr);
   assert.deepEqual(r.sources, [{ url: 'https://example.org/p', title: 'P' }]);
   const c = f.calls[0];
@@ -933,7 +933,7 @@ test('key shapes point at their provider, and model names get a rough price tier
   const { providerOfKey, priceTier } = await import('../coach/core/providers.js');
   assert.equal(providerOfKey('sk-ant-api03-' + 'a'.repeat(40)), 'anthropic');
   assert.equal(providerOfKey('sk-proj-' + 'b'.repeat(40)), 'openai');
-  assert.equal(providerOfKey('sk-or-v1-' + 'c'.repeat(40)), null);   // Fork: OpenRouter's key is the server's, nobody pastes one
+  assert.equal(providerOfKey('sk-or-v1-' + 'c'.repeat(40)), 'openrouter');
   assert.equal(providerOfKey('AIza' + 'd'.repeat(35)), 'gemini');
   assert.equal(providerOfKey('hello'), null);
   assert.equal(priceTier('claude-haiku-5-5'), 'low');

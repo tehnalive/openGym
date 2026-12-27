@@ -1,11 +1,11 @@
-// Trainer mode (TG14): the plan compliance over 7, 30 and 90 days (api/trainer-compliance.js). The formula is pure, so
+// Trainer mode (TG14): the plan compliance over 7, 30 and 90 days (api/fork/trainer-compliance.js). The formula is pure, so
 // it is tested directly; the routes that carry it are in trainer-compliance-routes.test.js.
 // The calendar used below: 2026-11-04 is a Wednesday (ISO 3). A window of 7 days that ends yesterday (Tuesday 11-03)
 // runs from Wednesday 10-28; it holds each weekday once.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { complianceOf, dateIn, daysBetween, QUIET_DAYS } from '../trainer-compliance.js';
-import { addDays } from '../trainer.js';
+import { complianceOf, dateIn, daysBetween, QUIET_DAYS } from '../fork/trainer-compliance.js';
+import { addDays } from '../fork/trainer.js';
 
 const TODAY = '2026-11-04';
 const MWF = { days: [1, 3, 5] };

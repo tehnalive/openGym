@@ -272,7 +272,7 @@ export function managedExport(name, S, now = Date.now()) {
 
 export const newManagedId = () => crypto.randomBytes(12).toString('base64url');
 
-// ---- the whole document, for the ordinary app opened in the client's name (frontend lib/managed-mode.js) ----
+// ---- the whole document, for the ordinary app opened in the client's name (frontend fork/trainer/managed-mode.js) ----
 // Photos and videos are the client's own business and nothing here can upload one, so no reference to a stored
 // file travels in either direction; the keys below are the app's names for them. Everything else in the
 // document, stamps included, passes untouched: the app merges and pushes it with its usual rules.

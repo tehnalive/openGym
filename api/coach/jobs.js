@@ -29,7 +29,6 @@ import { handleFor } from './handle.js';
 import { fetchFor } from './node-fetch.js';
 import { privilegeRefusal, unprivilegedIds } from './adapters/spawn.js';
 import { cohortForPayload, invalidate as invalidateCohort } from './cohort.js';
-import { classifyProviderFailure, failureMessage } from './messages.js';
 
 // The prompt assembly, the plan fingerprint and the invoke→parse→validate→repair loop all
 // live in ./core now, where the phone can import them too. Re-exported so nothing that
@@ -46,10 +45,6 @@ export const TIMEOUT_MS = Math.max(60000, +process.env.COACH_JOB_TIMEOUT_MS || 1
 const MAX_CONCURRENT = 2;          // these are minutes-scale jobs on often-single-core boxes
 const PENDING_DAYS = 14;           // FR-33
 const HISTORY_MAX = 20;
-const ASK_TOKENS_GUARDED = 4000;   // reasoning tokens count too, so this is not just the visible answer
-// A smaller ceiling on what one request may carry, for a free model with a request budget of its
-// own. Never above payload.js's MAX_PAYLOAD_CHARS; unset means that one.
-const maxPayloadChars = () => { const n = Math.floor(+process.env.COACH_MAX_PAYLOAD_CHARS); return n > 0 ? Math.min(n, payloadLib.MAX_PAYLOAD_CHARS) : payloadLib.MAX_PAYLOAD_CHARS; };
 
 /* ---------- per-user store ---------- */
 
@@ -131,7 +126,7 @@ function bumpDaily(uid) {
   return daily.count;
 }
 export function capState(uid) {
-  const caps = cfgStore.effectiveCaps();
+  const caps = cfgStore.load().caps || {};
   const rec = readUser(uid);
   const used = rec.daily?.date === todayISO() ? rec.daily.count : 0;
   return { used, limit: caps.perProfileDaily || 0 };
@@ -232,7 +227,7 @@ export function enqueue(uid, opts) {
   if (refusal) throw new CoachError('unprivileged', refusal);
 
   // The caps, before the bind for the same reason: a job refused for the day spends nothing.
-  const caps = cfgStore.effectiveCaps();
+  const caps = cfgStore.load().caps || {};
   const { used, limit } = capState(uid);
   if (limit > 0 && used >= limit) throw new CoachError('cap', 'daily limit reached');
   if (caps.instanceDaily > 0 && instanceUsedToday() >= caps.instanceDaily) throw new CoachError('cap', 'this instance has reached its daily limit');
@@ -306,8 +301,7 @@ function finish(job, result) {
   // know the class yet and for the admin card. `detail` is the provider's own (redacted by the
   // pipeline) account of what it refused, and it never leaves the server: it names models,
   // plans and endpoints, which is the owner's business and not a lifter's.
-  // `result.message`: the fork's own Russian/English line (messages.js), where the job had one.
-  const message = result.outcome === 'failed' ? result.message || userMessageFor(result.errorClass, result.detail) : null;
+  const message = result.outcome === 'failed' ? userMessageFor(result.errorClass, result.detail) : null;
   if (result.outcome === 'failed' && result.errorClass !== 'forgotten') {
     console.warn(`coach job ${job.id} (${job.kind}) failed [${result.errorClass || 'internal'}]${result.detail ? ': ' + result.detail : ''}`);
   }
@@ -401,7 +395,7 @@ async function execute(job) {
   // wrote. The builder bounds each field; a payload that is still bigger than any real training
   // history makes is refused here, before a provider is called, rather than sent and billed.
   const size = JSON.stringify(payload).length;
-  if (size > maxPayloadChars()) {
+  if (size > payloadLib.MAX_PAYLOAD_CHARS) {
     return finish(job, { outcome: 'failed', errorClass: 'toolarge', detail: `payload of ${Math.round(size / 1000)}k characters` });
   }
 
@@ -414,24 +408,16 @@ async function execute(job) {
     const ids = jobDir && unprivilegedIds();
     if (ids) shareJobDir(jobDir, ids);
 
-    // The topic guard (core/guard.js) is on for a provider that declares it; a chat answer there
-    // is also capped at ASK_TOKENS_GUARDED so a free model cannot ramble at the owner's expense.
-    const guard = !!cfgStore.providerMeta(cfg).guarded;
     const attempt = await runPipeline({
-      adapter, cfg, kind: job.kind, payload, model: cfgStore.modelFor(cfg), timeoutMs: TIMEOUT_MS, guard,
+      adapter, cfg, kind: job.kind, payload, model: cfgStore.modelFor(cfg), timeoutMs: TIMEOUT_MS,
       // The HTTP adapters take the fetch and the abort signal they are given; the runtime
       // adapters ignore both.
-      invokeOpts: { jobDir, env, fetch: fetchFor(TIMEOUT_MS), signal: ctl.signal, maxTokens: guard && job.kind === 'ask' ? Math.min(cfg.maxOutputTokens, ASK_TOKENS_GUARDED) : cfg.maxOutputTokens, ...(useWeb ? { web: true } : {}) }
+      invokeOpts: { jobDir, env, fetch: fetchFor(TIMEOUT_MS), signal: ctl.signal, maxTokens: cfg.maxOutputTokens, ...(useWeb ? { web: true } : {}) }
     });
     if (!attempt.ok) {
       // Cancelled by a forget, not failed by the provider: the log must not blame the job budget.
-      // Fork: OpenRouter on the server's key says 429/402/404 in its status, and a free model runs
-      // out of requests far more often than anything else goes wrong, so those get a class and
-      // words of their own (messages.js). Every other provider keeps core/failure.js's sorting.
-      const ours = !!cfgStore.providerMeta(cfg).envKey;
-      const errorClass = ctl.signal.aborted ? 'forgotten'
-        : (ours && ['provider', 'quota'].includes(attempt.errorClass) && classifyProviderFailure(attempt.detail)) || attempt.errorClass;
-      return finish(job, { outcome: 'failed', errorClass, detail: attempt.detail || whyUnusable(attempt.errors), message: ours ? failureMessage(errorClass, job.lang) : null });
+      const errorClass = ctl.signal.aborted ? 'forgotten' : attempt.errorClass;
+      return finish(job, { outcome: 'failed', errorClass, detail: attempt.detail || whyUnusable(attempt.errors) });
     }
     if (attempt.nochange) {
       return finish(job, { outcome: 'nochange', pending: null, detail: null, reading: attempt.reading });

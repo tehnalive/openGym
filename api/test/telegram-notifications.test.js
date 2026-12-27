@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   muscleGroupWeights, notificationLang, ruPlural, telegramLangCode, workoutNotificationText, weeklySummaryText, statsForWorkout,
-} from '../telegram-notifications.mjs';
+} from '../fork/telegram-notifications.mjs';
 
 const workout = {
   name: 'Грудь', vol: 4200,

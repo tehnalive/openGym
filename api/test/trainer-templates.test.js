@@ -13,7 +13,7 @@ import { boundPort } from './helpers.mjs';
 import {
   buildTemplate, changeTemplate, cleanContent, copyContent, addToDoc, freeName, convertWeight, buildOffer, pushOffer, summaryOf, offerView,
   readTemplates, writeTemplates, removeTemplates, templatesFile, TEMPLATES_MAX, TEMPLATE_ROUTINES_MAX, OFFERS_MAX, OFFER_BYTES_MAX,
-} from '../trainer-templates.js';
+} from '../fork/trainer-templates.js';
 
 // ---- pure ----
 const squat = (over = {}) => ({ id: '47311', sets: 3, reps: 5, weight: 100, inc: 2.5, _ts: 5, ...over });
@@ -674,7 +674,7 @@ test('the "written by the trainer" mark and the revision rules hold across assig
 });
 
 // ---- review fixes (section 17.7) ----
-import { withoutNotes, requestIdOf, seenResult, rememberResult, ASSIGN_KEYS_MAX, ASSIGN_KEYS_TTL_MS, offerSummary } from '../trainer-templates.js';
+import { withoutNotes, requestIdOf, seenResult, rememberResult, ASSIGN_KEYS_MAX, ASSIGN_KEYS_TTL_MS, offerSummary } from '../fork/trainer-templates.js';
 
 test('exercises that point at nothing are left out and counted; the numeric ids of the catalogue and defined custom ones stay', () => {
   const r = cleanContent({

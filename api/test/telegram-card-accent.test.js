@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { ACCENTS, cardAccent, cardModel, cardPalette, renderCardPng, workoutCardSvg } from '../telegram-card.mjs';
+import { ACCENTS, cardAccent, cardModel, cardPalette, renderCardPng, workoutCardSvg } from '../fork/telegram-card.mjs';
 
 const workout = {
   name: 'Верх тела · A', d: '2026-10-29', start: 1_000_000, end: 1_000_000 + 58 * 60_000,

@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { boundPort } from './helpers.mjs';
 import {
   isPaused, pauseOf, pausedOn, pausedDays, checkPause, startPause, endPause, archiveLink, restoreLink, addDays, reminderDecision, PAUSES_KEEP, PAUSED_DAYS_MAX, consentCurrent, lifecycleNotice, CONSENT_VERSION,
-} from '../trainer.js';
+} from '../fork/trainer.js';
 
 const API = fileURLToPath(new URL('../', import.meta.url));
 const TOKEN = '123456789:synthetic_telegram_test_token_not_a_secret';

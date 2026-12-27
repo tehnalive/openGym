@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   PHRASES, bestSet, cardModel, exerciseName, phraseFor, renderCardPng, workoutCardSvg, xmlEscape,
-} from '../telegram-card.mjs';
+} from '../fork/telegram-card.mjs';
 
 const workout = {
   name: 'Верх тела · A', d: '2026-10-29', start: 1_000_000, end: 1_000_000 + 58 * 60_000, vol: 6480,
@@ -95,6 +95,6 @@ test('card body outlines match the frontend geometry (male front/back)', async (
   if (!fs.existsSync(fileURLToPath(frontend))) return;
   const src = fs.readFileSync(fileURLToPath(frontend), 'utf8');
   const mod = await import('data:text/javascript;base64,' + Buffer.from(src).toString('base64'));
-  const mine = JSON.parse(fs.readFileSync(new URL('../card-assets/body-male.json', import.meta.url), 'utf8'));
+  const mine = JSON.parse(fs.readFileSync(new URL('../fork/card-assets/body-male.json', import.meta.url), 'utf8'));
   for (const view of ['front', 'back']) assert.deepEqual(mine[view], { vb: mod.default.male[view].vb, p: mod.default.male[view].p });
 });

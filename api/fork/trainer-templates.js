@@ -7,7 +7,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { atomicWrite } from './durable.js';
+import { atomicWrite } from '../durable.js';
 
 export const TEMPLATES_MAX = 50;
 export const TEMPLATE_ROUTINES_MAX = 20;
