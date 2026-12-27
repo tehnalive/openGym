@@ -3143,7 +3143,6 @@ export default {
   '{0} programme': '{0} program',
   '{0} programmes': '{0} program',
   'Try the Halloween app icon': 'Cadılar Bayramı uygulama simgesini dene',
-  'Written by the trainer': 'Antrenör kaydetti',
   // --- workout: a likely typo asked about at the tick ---
   'Is that right?': 'Doğru mu?',
   'Weight: {0} is more than twice your heaviest, {1}.': 'Ağırlık: {0}, en ağırının ({1}) iki katından fazla.',

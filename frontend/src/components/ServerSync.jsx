@@ -17,11 +17,12 @@ import { ConnectSheet, CfAccessSheet } from '../views/MobileOnboarding.jsx'
 import { passwordOn, openPasswordSignIn } from './PasswordAuth.jsx'
 import { Section, Row, Button } from './ui.jsx'
 
+import { inTelegram } from '../fork/telegram-store.js'
 const ui = () => useUI.getState()
 const toast = m => ui().toast(m)
 // Whether this browser has a way to sign in at all: a passkey, or a password on an instance that
 // offers one (#118) — which is also what a browser without passkey support has left.
-const pwOn = () => passwordOn(useStore.getState?.()?.config)
+const pwOn = () => inTelegram() || passwordOn(useStore.getState?.()?.config)
 const canSignIn = () => webauthnOK() || pwOn()
 
 // "gym.example.com" out of the base URL the store keeps (a subpath stays: it is part of which
@@ -134,6 +135,7 @@ export function connectServer() {
 // first, with the passkey one tap away on it: which of the two this account has is not
 // something this browser can know.
 export function signInAgain() {
+  if (inTelegram()) return useStore.getState().bootTelegram({ again: true })
   if (pwOn()) { openPasswordSignIn(webauthnOK() ? passkeySignIn : undefined); return }
   return passkeySignIn()
 }
@@ -246,7 +248,6 @@ const TINT = { ok: 'var(--green)', wait: 'var(--orange)', off: 'var(--grey)', ba
 // own rows (the phone's Admin and Disconnect), which belong in the same block.
 export function ServerSyncSection({ children }) {
   const user = useStore(s => s.user)
-  const telegramAuth = useStore(s => s.telegram?.status === 'ready')
   const sync = useStore(s => s.sync)
   useStore(s => s.S)   // the count of waiting changes follows every edit
   useStore(s => s.config)   // whether "Sign in" may offer a password
@@ -281,7 +282,7 @@ export function ServerSyncSection({ children }) {
       onClick={() => ui().openSheet(close => <CfAccessSheet close={close} server={sync.server || ''} />)} />}
     {sync.status === 'auth' && (MOBILE
       ? <Row icon="qr" iconTint="var(--indigo)" title={t('Pair again')} subtitle={t('Your changes are kept here, and merged into your account once it is paired again.')} accessory="chevron" onClick={pairAgain} />
-      : !telegramAuth && canSignIn() && <Row icon={pwOn() ? 'person' : 'fingerprint'} iconTint="var(--blue)" title={pwOn() ? t('Sign in') : t('Sign in with passkey')} subtitle={t('Your changes are kept here, and merged into your account once you are signed in again.')} accessory="chevron" onClick={signInAgain} />)}
+      : canSignIn() && <Row icon={pwOn() ? 'person' : 'fingerprint'} iconTint="var(--blue)" title={pwOn() ? t('Sign in') : t('Sign in with passkey')} subtitle={t('Your changes are kept here, and merged into your account once you are signed in again.')} accessory="chevron" onClick={signInAgain} />)}
     {/* another account's, kept when this one signed in over a copy that still owed them */}
     <KeptChangesRows />
     {children}
@@ -309,7 +310,7 @@ export function KeptChangesRows() {
     const state = await useStore.getState().keptState(k.server, k.uid)
     if (!state) return
     const json = JSON.stringify(state, null, 2)
-    const name = 'zhimolost-kept-' + String(k.name || k.uid).replace(/[^\w-]+/g, '_') + '-' + new Date().toISOString().slice(0, 10) + '.json'
+    const name = 'opengym-kept-' + String(k.name || k.uid).replace(/[^\w-]+/g, '_') + '-' + new Date().toISOString().slice(0, 10) + '.json'
     if (MOBILE) { try { await shareExport(json, name); useUI.getState().toast(t('Backup exported')) } catch { /* share sheet dismissed */ } return }
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' })); a.download = name; a.click()
     setTimeout(() => URL.revokeObjectURL(a.href), 60000)

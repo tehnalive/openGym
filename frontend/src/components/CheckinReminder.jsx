@@ -8,6 +8,7 @@ import { reminderOf, withReminder, checkinLabel, EVERY_CHOICES } from '../lib/ch
 import { isOn } from '../lib/modules.js'
 import { Button, Row, Section, SelectRow, Switch } from './ui.jsx'
 
+import { miniApp } from '../fork/mini-app.js'
 // Check-in reminders (lib/checkin-reminder.js): one interval per thing you track, one time of day,
 // one notification for whatever is due that morning. Body measurements → the bell, Progress photos
 // → the bell, Settings → Notifications → Check-in reminders.
@@ -22,7 +23,7 @@ export function reminderKeys(S) {
     if (f.pair) { if (!keys.includes(BP_KEY)) keys.push(BP_KEY); continue }
     keys.push(f.key)
   }
-  // Upstream offers 'photos' here too; the fork has no progress photos screen to log one on.
+  if (!miniApp()) keys.push('photos')
   // One set for something you no longer show stays listed, so it can be switched off.
   for (const k of Object.keys(reminderOf(S).items)) if (!keys.includes(k)) keys.push(k)
   return keys
@@ -53,7 +54,7 @@ function CheckinReminder({ close }) {
     <div className="muted small" style={{ marginBottom: 12 }}>{t('Pick how often for each one. On a day something is due you get one notification for all of it, not a pile of pings.')}</div>
     <div className="sect-b" style={{ marginBottom: 14 }}>
       <Row icon="bell" iconTint="var(--orange)" title={t('Remind me')}>
-        <Switch checked={r.on} onChange={on => save({ on, ...(on && !anySet ? { items: isOn(S, 'body') ? { weight: { every: 7, since: todayISO() } } : {} } : {}) })} aria-label={t('Remind me')} />
+        <Switch checked={r.on} onChange={on => save({ on, ...(on && !anySet ? { items: { ...(miniApp() ? {} : { photos: { every: 28, since: todayISO() } }), ...(isOn(S, 'body') ? { weight: { every: 7, since: todayISO() } } : {}) } } : {}) })} aria-label={t('Remind me')} />
       </Row>
       {r.on && <Row icon="clock" iconTint="var(--purple)" title={t('Time')} subtitle={t('Mornings work best: same time, before breakfast.')}>
         <input type="time" className="timef" value={r.time} aria-label={t('Time')} onChange={e => e.target.value && save({ time: e.target.value })} />

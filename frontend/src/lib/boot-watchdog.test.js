@@ -10,7 +10,7 @@ import { hideBoot } from './boot.js'
 
 const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../index.html'), 'utf8')
 const inline = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1])
-const bootMarkup = html.match(/<div id="boot"[\s\S]*?<img[^>]*>\s*<\/div>\s*<\/div>/)[0]
+const bootMarkup = html.match(/<div id="boot"[\s\S]*?<\/svg>\s*<\/div>/)[0]
 
 let added = []
 const realAdd = window.addEventListener.bind(window)
@@ -39,10 +39,10 @@ describe('boot watchdog', () => {
     window.dispatchEvent(syntaxError())
     const b = boot()
     expect(b.className).toBe('fail')
-    expect(b.querySelector('img')).toBeNull()
+    expect(b.querySelector('svg')).toBeNull()
     expect(b.getAttribute('role')).toBe('alert')
     expect(b.hasAttribute('aria-hidden')).toBe(false)
-    expect(b.textContent).toContain('Жимолость could not start on this browser.')
+    expect(b.textContent).toContain('openGym could not start on this browser.')
     expect(b.querySelector('code').textContent).toContain('Invalid regular expression: invalid group specifier name at media-refs-CaxawJNr.js:1')
     const reload = b.querySelector('button')
     expect(reload.textContent).toBe('Reload')
@@ -52,22 +52,11 @@ describe('boot watchdog', () => {
   it('says which script could not be loaded', () => {
     const s = document.createElement('script')
     s.type = 'text/plain'   // happy-dom would try to fetch it otherwise; the event is the same
-    s.src = location.origin + '/assets/index-B93PyrcZ.js'
+    s.src = 'https://gym.test/assets/index-B93PyrcZ.js'
     document.body.appendChild(s)
     s.dispatchEvent(new Event('error'))
     expect(boot().className).toBe('fail')
-    expect(boot().querySelector('code').textContent).toContain('Could not load ' + location.origin + '/assets/index-B93PyrcZ.js')
-  })
-
-  // Fork: Cloudflare injects an analytics beacon that the Content-Security-Policy refuses, and that
-  // used to put the "could not start" screen up for a moment on every launch.
-  it('ignores a script from another origin that failed to load (a blocked analytics beacon)', () => {
-    const s = document.createElement('script')
-    s.type = 'text/plain'
-    s.src = 'https://static.cloudflareinsights.com/beacon.min.js'
-    document.body.appendChild(s)
-    s.dispatchEvent(new Event('error'))
-    expect(boot().className).not.toBe('fail')
+    expect(boot().querySelector('code').textContent).toContain('Could not load https://gym.test/assets/index-B93PyrcZ.js')
   })
 
   it('ignores an image that failed to load, and an ordinary error until the 10 s are up', () => {
@@ -77,15 +66,15 @@ describe('boot watchdog', () => {
     window.dispatchEvent(new ErrorEvent('error', { message: "TypeError: undefined is not an object (evaluating 'a.b')", filename: 'https://gym.test/assets/x.js', lineno: 3 }))
     expect(boot().className).toBe('')
     vi.advanceTimersByTime(10000)
-    expect(boot().textContent).toContain('Жимолость could not start on this browser.')
+    expect(boot().textContent).toContain('openGym could not start on this browser.')
     expect(boot().querySelector('code').textContent).toContain("undefined is not an object (evaluating 'a.b') at x.js:3")
   })
 
   it('says it is taking too long when nothing failed but the app never came', () => {
     vi.advanceTimersByTime(9999)
-    expect(boot().querySelector('img')).not.toBeNull()
+    expect(boot().querySelector('svg')).not.toBeNull()
     vi.advanceTimersByTime(1)
-    expect(boot().textContent).toContain('Жимолость is taking too long to start.')
+    expect(boot().textContent).toContain('openGym is taking too long to start.')
   })
 
   it('waits for the boot screen when the failure comes before the page is there', () => {

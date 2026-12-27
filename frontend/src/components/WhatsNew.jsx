@@ -5,7 +5,6 @@ import { t } from '../lib/i18n.js'
 import { notesFor, latestNoted, takeWhatsNew, takeUpdateNudge } from '../lib/whats-new.js'
 import { MOBILE } from '../lib/mobile.js'
 import { DEMO } from '../lib/demo.js'
-import { isManagedMode } from '../lib/managed-mode.js'
 import Icon from './Icon.jsx'
 import { Button } from './ui.jsx'
 
@@ -36,11 +35,10 @@ export function openWhatsNew(version = latestNoted(__APP_VERSION__)) {
 let looked = false
 /**
  * Home's one look per app start: What's new after an update, else, on the APK that installs its
- * own updates, a word that a newer version is out. Never in the demo or during a workout, nor (the fork) in a
- * client's diary the trainer opened: its storage is its own, so the notes would come up once per client.
+ * own updates, a word that a newer version is out. Never in the demo or during a workout.
  */
 export async function lookOnStart(S, goAbout) {
-  if (looked || DEMO || isManagedMode()) return
+  if (looked || DEMO) return
   looked = true
   if (S?.active) return
   if (takeWhatsNew(S, __APP_VERSION__)) { openWhatsNew(); return }

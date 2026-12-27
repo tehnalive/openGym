@@ -157,7 +157,7 @@ describe('saved workout state sync and restore', () => {
     await useStore.getState().pullState()
 
     expect(api).toHaveBeenCalledTimes(2)
-    expect(api.mock.calls.every(([, opts]) => !opts?.method)).toBe(true)   // two GETs (with the owner's header), no PUT
+    expect(api.mock.calls.every(([, opts]) => !opts)).toBe(true)   // two GETs, no PUT
     expect(useStore.getState().S.workouts.map(w => w.id)).toEqual(['w1', 'w2-from-B'])
     expect(useStore.getState().S._ts).toBe(1010000)
   })
@@ -265,7 +265,7 @@ describe('signing in as a different profile', () => {
     await useStore.getState().pullState()
 
     expect(api).toHaveBeenCalledTimes(1)   // the GET only — nothing of A's was pushed under C
-    expect(api.mock.calls[0][1]).toEqual({ headers: { 'X-OpenGym-User': 'C' } })
+    expect(api.mock.calls[0][1]).toBeUndefined()
     expect(hasData(useStore.getState().S)).toBe(false)
   })
 

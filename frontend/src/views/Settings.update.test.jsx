@@ -225,15 +225,24 @@ describe('Settings: support links', () => {
   })
 })
 
-// #1482 upstream: Report a problem opens openGym's bug form. Fork: this app is not what openGym ships, so there is no such row.
+// #1482: Report a problem opens GitHub's bug form with the version and device filled in, and that is all.
 describe('Settings — Report a problem', () => {
-  it('is not offered', async () => {
-    mocks.MOBILE = true
-    mocks.android = true
-    mocks.channel = 'play'
-    await mount()
-    expect([...host.querySelectorAll('.lrow')].length).toBeGreaterThan(5)
-    expect(host.textContent).not.toContain('Report a problem')
-    expect(host.innerHTML).not.toContain('issues/new')
+  const row = () => [...host.querySelectorAll('.lrow')].find(r => r.textContent.includes('Report a problem'))
+  it('opens the bug form, prefilled, in the browser', async () => {
+    const open = vi.spyOn(window, 'open').mockImplementation(() => null)
+    try {
+      mocks.MOBILE = true
+      mocks.android = true
+      mocks.channel = 'play'
+      await mount()
+      act(() => { row().click() })
+      const u = new URL(open.mock.calls.at(-1)[0])
+      expect(u.pathname).toMatch(/\/issues\/new$/)
+      expect(u.searchParams.get('template')).toBe('bug_report.yml')
+      expect(u.searchParams.get('version')).toBe(__APP_VERSION__ + ' (Google Play)')
+      expect(u.searchParams.get('environment')).toMatch(/^openGym app/)
+      expect([...u.searchParams.keys()].sort()).toEqual(['environment', 'template', 'version'])
+    } finally { open.mockRestore() }
   })
 })
+

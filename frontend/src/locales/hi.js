@@ -3143,7 +3143,6 @@ export default {
   '{0} programme': '{0} प्रोग्राम',
   '{0} programmes': '{0} प्रोग्राम',
   'Try the Halloween app icon': 'हैलोवीन ऐप आइकन आज़माएँ',
-  'Written by the trainer': 'कोच ने दर्ज किया',
   // --- workout: a likely typo asked about at the tick ---
   'Is that right?': 'क्या यह सही है?',
   'Weight: {0} is more than twice your heaviest, {1}.': 'वज़न: {0} आपके सबसे भारी {1} से दोगुने से भी ज़्यादा है।',

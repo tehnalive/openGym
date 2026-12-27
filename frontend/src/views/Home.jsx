@@ -34,7 +34,6 @@ import { weighInAt } from '../lib/bodyweight.js'
 import WeightRate from '../components/WeightRate.jsx'
 import { programmeChip } from '../lib/programmes.js'
 import { SeasonDeco } from '../components/Seasonal.jsx'
-import { isManagedMode } from '../lib/managed-mode.js'
 import { WrappedHomeCard } from '../components/WrappedEntry.jsx'
 import { DeloadCard } from '../components/DeloadCard.jsx'
 import RecoveryHint from '../components/RecoveryHint.jsx'
@@ -44,6 +43,7 @@ import { MeasurementsCard } from '../components/MeasurementsCard.jsx'
 import { isOn } from '../lib/modules.js'
 import { Arranged, CustomizeLink } from '../components/PageLayout.jsx'
 
+import { managedTitle } from '../fork/trainer/ManagedBar.jsx'
 // Home = what to do now + a quick glance. Deep charts & history live in Stats.
 export default function Home() {
   const nav = useNavigate()
@@ -55,8 +55,7 @@ export default function Home() {
   // Once per app start: What's new after an update, or that a newer APK is out (components/WhatsNew.jsx).
   // Only once the profile is in: before that an upgrade looks like a fresh install and its notes are lost.
   const ready = useStore(s => s.ready)
-  // Never in a client's diary opened by their trainer: its storage is another one, so every client would be "an upgrade".
-  useEffect(() => { if (ready && !isManagedMode()) lookOnStart(useStore.getState().S, () => nav('/settings/about')) }, [ready])
+  useEffect(() => { if (ready) lookOnStart(useStore.getState().S, () => nav('/settings/about')) }, [ready])
 
   const today = new Date()
   // A weekday can hold several routines. `todayRoutines` is the whole day; `routine` is the
@@ -163,10 +162,7 @@ export default function Home() {
   return <div className="narrow">
     <div className="hdr">
       <SeasonDeco spot="header-bats" />
-      {/* In a client's diary opened by the trainer the name is the client's, not the reader's: no greeting. */}
-      <div>{isManagedMode()
-        ? <><h1>Профиль: {user?.name}</h1><div className="sub">Вы в режиме тренера</div></>
-        : <><h1>{user ? t('Hi {0}', user.name) : 'Жимолость'}</h1><div className="sub">{today.toLocaleDateString(dateLocale(), { weekday: 'long', day: 'numeric', month: 'long' })}</div></>}</div>
+      <div>{managedTitle(user) || <><h1>{user ? t('Hi {0}', user.name) : 'openGym'}</h1><div className="sub">{today.toLocaleDateString(dateLocale(), { weekday: 'long', day: 'numeric', month: 'long' })}</div></>}</div>
       <button className="iconbtn" data-tour="settings-gear" onClick={() => nav('/settings')} aria-label={trouble ? t('Settings') + ', ' + t('Connection problem') : t('Settings')}><Icon name="gear" />{trouble && <span className="tab-dot" aria-hidden="true" />}</button>
     </div>
     <TrainerNotice />
@@ -296,6 +292,14 @@ export default function Home() {
       { id: 'deload', node: <DeloadCard S={S} /> },
       // This month's three challenges and how far you are (lib/challenges.js).
       { id: 'challenges', node: <ChallengesCard S={S} /> },
+      // Jump to the gym check-in cards (QR membership codes). Shown here as a quick tap on
+      // arrival at the gym; folds away per user via the "Gym check-in" switch in Settings.
+      { id: 'checkin', node: on('checkin') && (
+        <div className="card tap-host checkin-card">
+          <CardHead icon="qr" tint="var(--blue)" eyebrow={t('At the gym')} title={t('Check in')} open={{ onClick: () => nav('/checkin') }}
+            action={<Icon name="chevronRight" className="chev" />} />
+        </div>
+      ) },
       { id: 'bodyweight', node: on('body') && <div className="card">
       {/* one trailing action, Log; the goal lives with the goal line and the weigh-ins below (P2) */}
       <CardHead icon="scale" tint="var(--teal)" title={t('Body weight')} className="bw-head"

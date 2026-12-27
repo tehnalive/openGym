@@ -3163,7 +3163,6 @@ export default {
   '{0} programme': '{0} Programm',
   '{0} programmes': '{0} Programme',
   'Try the Halloween app icon': 'Probier das Halloween-App-Icon',
-  'Written by the trainer': 'Vom Trainer eingetragen',
   // --- workout: a likely typo asked about at the tick ---
   'Is that right?': 'Stimmt das?',
   'Weight: {0} is more than twice your heaviest, {1}.': 'Gewicht: {0} ist mehr als doppelt so viel wie dein Bestwert, {1}.',

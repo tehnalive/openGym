@@ -3136,7 +3136,6 @@ export default {
   '{0} programme': '{0} 個訓練週期',
   '{0} programmes': '{0} 個訓練週期',
   'Try the Halloween app icon': '試試萬聖節 App 圖示',
-  'Written by the trainer': '由教練記錄',
   // --- workout: a likely typo asked about at the tick ---
   'Is that right?': '這樣對嗎？',
   'Weight: {0} is more than twice your heaviest, {1}.': '重量：{0} 超過你最大重量 {1} 的兩倍。',

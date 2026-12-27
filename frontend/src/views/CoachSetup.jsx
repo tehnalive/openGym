@@ -45,8 +45,7 @@ const CARDS = [
   { id: 'openai', provider: 'openai', icon: 'key', tint: 'var(--green)', line: () => t('GPT, with an API key') },
   { id: 'gemini', provider: 'gemini', icon: 'key', tint: 'var(--blue)', line: () => t('Gemini, with a free tier to start') },
   { id: 'local', provider: 'compatible', icon: 'house', tint: 'var(--teal)', title: () => t('On my network'), line: () => t('Ollama or LM Studio at home, nothing leaves your Wi-Fi') }
-  // Fork: a provider whose key is the server's alone (OpenRouter, `serverOnly`) is no way to bring a key of one's own.
-].filter(c => HTTP_PROVIDER_IDS.includes(c.provider))
+]
 const TIER = { free: () => t('free'), low: () => '$', mid: () => '$$', high: () => '$$$' }
 const tierOf = (m, prices) => { const k = priceTier(m, prices && prices[m]); return k ? TIER[k]() : '' }
 

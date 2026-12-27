@@ -17,7 +17,7 @@ import { DAYN, DAYS, capFirst } from '../lib/format.ts'
 import { EXDB } from '../lib/exercises.ts'
 import { emptyCoach, coachAvailable, hasConsent, CONSENT_VERSION, CATEGORY_TEXT, appendChat, defaultTrainingDays } from '../lib/coach.js'
 import { requestPlan, disclosure, JOB_ERRORS, isDeclined, coachVia } from '../lib/coach-api.js'
-import { consentTarget, allowAi, noticeText } from '../lib/coach-consent.js'
+import { consentTarget, allowAi } from '../lib/coach-consent.js'
 import { OptionalRows } from '../components/CoachSees.jsx'
 import { DEMO } from '../lib/demo.js'
 import { useCoachGate } from '../lib/use-coach-gate.js'
@@ -28,6 +28,7 @@ import { Button, TextArea } from '../components/ui.jsx'
 import { HourMinuteWheel } from '../components/DurationWheel.jsx'
 import '../coach.css'
 
+import CoachNotice from '../fork/CoachNotice.jsx'
 // Each choice's text returns [title, detail] in the current language, through literal t() calls
 // so check-source-strings sees every key, as CATEGORY_TEXT in lib/coach.js does. When the screen
 // passed these to t() as variables the checker could not see them, and the eight details had no
@@ -288,7 +289,7 @@ function Consent({ onAgree, onDecline }) {
     <div className="ob-consent"><OptionalRows /></div>
     <div className="ob-fine">
       <div>{who}</div>
-      {noticeText(info?.notice) && <div>{noticeText(info.notice)}</div>}
+      <CoachNotice />
       <div>{t('Your name, your sign-in details and everything else about your account stay here. Other people’s data is never included.')}</div>
       <div style={{ color: 'var(--yellow)' }}>{t('The Coach is not a doctor or a physiotherapist. If something hurts, ask a professional.')}</div>
     </div>

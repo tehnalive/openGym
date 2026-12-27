@@ -1,0 +1,67 @@
+/* The fork's styles, loaded right after index.css (main.jsx). What belongs to one screen only sits beside it. */
+
+/* Telegram's own bars (telegram.js sets --tg-safe-*). openGym takes the larger of what the browser reports and what a
+   native shell passes in --native-*, and in a Mini App the shell is Telegram. */
+:root{--native-sat:var(--tg-safe-top,0px);--native-sab:var(--tg-safe-bottom,0px)}
+
+/* Before the Mini App knows who it is, and when that failed (shell.jsx TelegramGate) */
+.telegram-entry{max-width:480px;margin:0 auto;padding:calc(25vh + var(--sat)) 24px calc(24px + var(--sab));text-align:center}
+.telegram-entry h1{font-size:28px;font-weight:600;margin-bottom:20px}
+.telegram-entry p{line-height:1.6;color:var(--label-2);margin-bottom:24px}
+
+/* a few short options that must all be seen (the pause reason and term): wrap to rows instead of scrolling */
+.chips.wrap{flex-wrap:wrap;overflow:visible;touch-action:auto}
+.sp-avatar.neutral,.sp-avatar.on.neutral{background:var(--surface-2);color:var(--label-2)}
+/* UI01 experiment (kb-debug.js): layout modes for the keyboard in Telegram on iPhone. They apply
+   only while the diagnostics are on and a mode other than "auto" is picked there. */
+html[data-kbmode="tg"] #modal-root{inset:auto;top:0;left:0;right:0;height:var(--tg-viewport-height,100dvh)}
+html[data-kbmode="tg"] .sheet:has(.picker-search),html[data-kbmode="tg"] .sheet:has(.kb-lift){
+  bottom:0;max-height:calc(var(--tg-viewport-height,100dvh) - var(--sat) - 8px)}
+html[data-kbmode="vv"] #modal-root{inset:auto;left:0;right:0;top:var(--kb-vv-top,0px);height:var(--kb-vv-h,100dvh)}
+html[data-kbmode="vv"] .sheet:has(.picker-search),html[data-kbmode="vv"] .sheet:has(.kb-lift){
+  bottom:0;max-height:calc(var(--kb-vv-h,100dvh) - var(--sat) - 8px)}
+html[data-kbmode="top"] .sheet:has(.picker-search),html[data-kbmode="top"] .sheet:has(.kb-lift){
+  bottom:auto;top:calc(var(--kb-vv-top,0px) + var(--sat) + 8px);
+  max-height:calc(var(--kb-vv-h,100dvh) - var(--sat) - 16px)}
+
+/* A client's diary opened by the trainer (trainer/ManagedBar.jsx): a thin, quiet strip pinned under the status
+   bar. Neutral surface and a soft accent edge, so it reads in both themes without shouting. The way back is the last tab. */
+.managed-bar{position:fixed;left:0;right:0;top:var(--sat);z-index:45;display:flex;align-items:baseline;gap:8px;padding:5px var(--pad);
+  background:var(--surface);color:var(--label);border-bottom:1px solid var(--sep);box-shadow:inset 3px 0 0 var(--acc)}
+.managed-bar strong{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.managed-bar-sub{font-size:12px;color:var(--label-2);white-space:nowrap}
+
+/* The trainer's schedule sheet (trainer/TrainerSchedule.jsx): seven day buttons in one row, chips for the time,
+   a stepper pair for any other time. Every control is at least 40px high for a thumb; colours are the app's tokens,
+   so it reads in both themes and has no native field in it. */
+.sched h3{font-size:19px}
+.sched-days{display:flex;gap:6px;margin-bottom:8px}
+.sched-day{flex:1 1 0;min-width:0;height:44px;border-radius:12px;background:var(--surface-2);color:var(--label);font-size:15px;font-weight:500;
+  transition:background var(--fast),color var(--fast)}
+.sched-day.on{background:var(--acc);color:var(--on-acc);font-weight:600}
+.sched .chips{padding-left:0;padding-right:0;margin:0 -2px}
+.sched .chip{min-height:40px;display:inline-flex;align-items:center;background:var(--surface-2);text-transform:none}
+.sched .chip.on{background:var(--acc);color:var(--on-acc)}
+.sched-own{display:flex;align-items:center;gap:8px;margin:6px 0 2px}
+.sched-own > .dim{flex:1}
+.sched-own > b{font-size:18px;color:var(--label-2)}
+.sched-step{display:flex;align-items:center;border-radius:12px;background:var(--surface-2);overflow:hidden}
+.sched-step button{width:40px;height:40px;display:grid;place-items:center;color:var(--acc);font-size:18px}
+.sched-step button:active{background:var(--surface-3)}
+.sched-step span{min-width:30px;text-align:center;font-size:17px;font-weight:600;font-variant-numeric:tabular-nums}
+.sched-remind{display:flex;align-items:center;justify-content:space-between;gap:14px;margin:16px 0 4px}
+.sched-actions{display:flex;flex-direction:column;gap:8px;margin-top:14px;padding-bottom:4px}
+
+/* --- «written by the trainer» mark on a workout (TG14, section 16) --- */
+.coach-mark{
+  display:inline-flex;align-items:center;gap:4px;vertical-align:middle;white-space:nowrap;flex-shrink:0;
+  background:var(--surface-3);color:var(--label-2);
+  border-radius:6px;padding:2px 7px;font-size:12px;font-weight:500;line-height:1.3;
+}
+.coach-mark .icn{font-size:13px}
+/* the routines of a trainer's template scroll inside the sheet; the buttons under them stay in view */
+.tpl-body{max-height:max(140px,calc(100dvh - 460px));overflow-y:auto;overscroll-behavior:contain}
+/* in the history row the badge sits under the date, on its own line, so the name and the date keep their width */
+.grow>.coach-mark{display:flex;width:fit-content;max-width:100%;margin-top:3px}
+/* a long badge (German) never pushes the name out: the name gives way, with an ellipsis */
+.grow:has(+ .coach-mark) .tt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

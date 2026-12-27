@@ -1,21 +1,18 @@
-// First, before any other module reads a storage key or makes a request: in a client's diary opened by their
-// trainer (lib/managed-mode.js) it puts the diary's own storage names and network rules in place.
-import { isManagedMode } from './lib/managed-mode.js'
+import { startOurMediaSync } from './fork/setup.js'   // the fork, first of all (docs/telegram/FORK_PATCHES.md)
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App.jsx'
 import { MOBILE } from './lib/mobile.js'
 import { useStore } from './store/useStore.js'
 import { startMediaSync } from './lib/media-sync.js'
-import { startTelegramAwareMediaSync } from './lib/telegram.js'
 import { startNativeKeyboard } from './lib/native-keyboard.js'
-import { startKbDebug } from './lib/kb-debug.js'
 import { registerDailyFormSource } from './lib/daily-form.js'
 // The Coach's and the admin dashboard's styles stay in the main stylesheet, in the place they
 // always had (before index.css), although their screens are now loaded on demand (App.jsx).
 import './admin.css'
 import './coach.css'
 import './index.css'
+import './fork/fork.css'
 import { hideBoot, handOverFromLaunchScreen } from './lib/boot.js'
 import { guardFocusZoom } from './lib/viewport-zoom.js'
 import { initBuildCaps } from './lib/channel.js'
@@ -49,19 +46,16 @@ else render()
 
 // The photos and videos of custom exercises, in every build (the phone and the demo included):
 // uploads of what the server lacks, the local clean-up, and the plan's files kept offline.
-// Not in a managed client's diary: it has no photos or videos, and the trainer's own are not to be touched.
-if (!isManagedMode()) startTelegramAwareMediaSync(useStore, startMediaSync)
+startOurMediaSync(useStore, startMediaSync)
 
 // Android 15 does not resize the page for the soft keyboard; the app says how much it covers and
 // this keeps the focused field above it. Idle everywhere else.
 startNativeKeyboard()
-// Off unless switched on in Settings → About (seven taps on the version): see lib/kb-debug.js.
-startKbDebug()
 // The daily-form check-in feeds the automatic deload suggestion (lib/deload-cycle.js).
 registerDailyFormSource()
 
 // Not in the mobile build: the native shell already serves everything from disk.
-if (!MOBILE && !isManagedMode() && 'serviceWorker' in navigator && location.protocol === 'https:') {
+if (!MOBILE && 'serviceWorker' in navigator && location.protocol === 'https:') {
   navigator.serviceWorker.register('sw.js').catch(() => {})
   // The plan's exercise media, kept by the worker for a workout opened without a network (#281).
   // It only fetches ahead while the page runs as the installed app; a tab keeps what it has shown.

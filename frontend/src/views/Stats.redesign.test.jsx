@@ -82,18 +82,17 @@ describe('Stats redesign: Overview', () => {
     expect(mocks.nav).toHaveBeenCalledWith('/history')
   })
 
-  it('has no Progress photos (the fork has no such screen), before the first workout or after', () => {
+  it('offers Progress photos before the first workout, so the first photo can be taken', () => {
     mount(Object.assign(clone(DEF), { workouts: [] }))
     const titles = [...host.querySelectorAll('[data-stats-links] .lrow-t')].map(t => t.textContent)
-    expect(titles).toContain('Body measurements')
-    expect(titles).not.toContain('Progress photos')
+    expect(titles).toContain('Progress photos')
   })
 
   it('puts the pages behind Stats in one grouped list of rows under Body', () => {
     mount(Object.assign(clone(DEF), buildDemoState()))
     const list = card('#stats-body [data-stats-links]')
     const titles = [...list.querySelectorAll('.lrow-t')].map(t => t.textContent)
-    expect(titles.slice(0, 2)).toEqual(['Body measurements', 'Structural balance'])
+    expect(titles.slice(0, 3)).toEqual(['Body measurements', 'Progress photos', 'Structural balance'])
     expect(titles).toContain('Your year')
     // rows, not cards with a paragraph and an Open button
     expect(btn(host, 'Open')).toBeUndefined()

@@ -9,6 +9,7 @@
 import { dateLocale } from './i18n-core.ts'
 import { adminT } from './admin-i18n.js'
 
+import { FORK_LABELS, FORK_REASONS } from '../fork/audit.js'
 // The first segment of an event name is also the filter chip it belongs to.
 export const auditCat = ev => String(ev || '').split('.')[0]
 
@@ -18,10 +19,6 @@ const LABELS = {
   'auth.register.ok': 'Created a profile',
   'auth.register.fail': 'Profile creation failed',
   'auth.register.denied': 'Signup refused',
-  'auth.telegram.ok': 'Signed in with Telegram',
-  'auth.telegram.fail': 'Telegram sign-in failed',
-  'auth.telegram.register': 'Created a profile with Telegram',
-  'auth.telegram.denied': 'Telegram sign-in refused',
   'auth.logout': 'Signed out',
   'auth.logout.all': 'Signed out everywhere',
   // Settings → "Delete my account": the profile removed itself and everything of theirs.
@@ -110,34 +107,7 @@ const LABELS = {
   // Photos and videos of custom exercises: "Reset everything" clearing a profile's files, and the
   // upload or clean-up throttle pausing a profile (`msg` says which).
   'media.sweep': 'Cleared unused photos and videos',
-  'media.throttled': 'Too many photo or video requests',
-  // Trainer mode (TG14): who may read whose history. `tname` is the other side; no values are logged.
-  'trainer.enable': 'Turned on the trainer role',
-  'trainer.disable': 'Turned off the trainer role',
-  'trainer.invite.create': 'Made a client invitation',
-  'trainer.invite.revoke': 'Revoked a client invitation',
-  'trainer.invite.accept': 'Accepted a trainer and opened their data to them',
-  'trainer.invite.fail': 'A trainer invitation was refused',
-  'trainer.read': "Trainer opened a client's data",
-  'trainer.link.revoke': 'Ended a trainer link',
-  'trainer.schedule': 'Trainer set the days a client comes',
-  'trainer.link.pause': 'Trainer paused a client',
-  'trainer.link.resume': 'Trainer took a client off pause',
-  'trainer.link.archive': 'Trainer archived a client',
-  'trainer.link.restore': 'Trainer brought a client back from the archive',
-  'trainer.link.fail': 'Bringing a client back from the archive was refused',
-  'trainer.managed.create': 'Added a client without Telegram',
-  'trainer.managed.write': "Trainer changed a managed client's diary",
-  'trainer.managed.export': "Trainer exported a managed client's diary",
-  'trainer.managed.delete': 'Deleted a managed client',
-  'trainer.managed.fail': 'Adding a managed client was refused',
-  'trainer.template.create': 'Trainer saved a template of routines',
-  'trainer.template.update': 'Trainer changed a template',
-  'trainer.template.delete': 'Trainer deleted a template',
-  'trainer.template.assign': 'Trainer handed routines to a client',
-  'trainer.offer.accept': 'Accepted a program from the trainer',
-  'trainer.offer.decline': 'Declined a program from the trainer',
-  'trainer.denied': "Trainer blocked from a client's data"
+  'media.throttled': 'Too many photo or video requests'
 }
 // An unknown event is shown raw rather than dropped or rendered as "undefined": a dashboard
 // that is one version behind the server should still say *something* truthful.
@@ -154,7 +124,6 @@ const REASONS = {
   'user-missing': 'the passkey points at a profile that no longer exists',
   'account-disabled': 'the account is disabled',
   'credential-exists': 'that passkey already belongs to a profile',
-  'not-allowed': 'this Telegram account is not on the allowlist',
   'invite-invalid': 'the invite code was used or revoked in the meantime',
   'invite-rejected': 'wrong or already-used invite code',
   'code-invalid': 'wrong or expired pairing code',
@@ -175,24 +144,6 @@ const REASONS = {
   'signup': 'wrong invite codes on password signup',
   'link': 'wrong one-time device codes',
   'email': 'e-mail addresses already in use',
-  // Why a `trainer.invite.fail` or `trainer.denied` was refused.
-  'client-limit': 'the trainer already has the most clients allowed',
-  'coach-full': 'the trainer has no free places',
-  'invite-gone': 'wrong or revoked invitation',
-  'invite-used': 'the invitation was already used',
-  'invite-expired': 'the invitation expired',
-  'self-invite': 'the trainer opened their own invitation',
-  'has-trainer': 'the person already has a trainer',
-  'no-link': 'no active link with that client',
-  'no-managed-link': 'no managed client of the trainer with that id',
-  // What a `trainer.managed.write` changed: the diary saved by the app opened in the client's name (the older operations name their kind).
-  'document': 'the diary was saved from the app opened in the name of the client',
-  // What a `trainer.template.create` or `trainer.template.assign` did (`assign` from a template, `copy` from another client).
-  'from-client': 'the template was made from a client without Telegram',
-  'assign:added': 'copied into the diary of a client without Telegram',
-  'assign:offered': 'offered to a client who signed in with Telegram',
-  'copy:added': 'routines of another client copied into the diary of a client without Telegram',
-  'copy:offered': 'routines of another client offered to a client who signed in with Telegram',
   'oidc': 'wrong identity provider sign-ins',
   // Identity provider sign-in (OIDC): the check that refused it, or why it was not let in.
   'oidc-only': 'this server takes the identity provider only, and they are not an admin',
@@ -263,3 +214,7 @@ export function fmtWhen(ts, now = Date.now()) {
   if (now - ts < 6 * 86400000 && ts <= now) return d.toLocaleDateString(dateLocale(), { weekday: 'short' }) + ' ' + time
   return d.toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short' }) + ' ' + time
 }
+
+// The fork's events and reasons.
+Object.assign(LABELS, FORK_LABELS)
+Object.assign(REASONS, FORK_REASONS)

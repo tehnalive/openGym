@@ -9,10 +9,10 @@ import { t } from '../lib/i18n.js'
 import Icon from './Icon.jsx'
 import Elapsed from './Elapsed.jsx'
 import { useConnectionTrouble } from './SyncBanner.jsx'
-import { isManagedMode, isReadonlyMode, diaryGrants } from '../lib/managed-mode.js'
-import { leaveManagedDiary } from './ManagedBar.jsx'
 import { retapTab } from '../lib/scroll-top.js'
 
+import { isReadonlyMode } from '../fork/trainer/managed-mode.js'
+import { ReadonlyTabs, ourLastTab } from '../fork/trainer/tabs.jsx'
 // Module scope, not TabBar's render body. Declared inside it, `Tab` was a new function on every
 // render, so React saw a different component type each time and threw the button away and built a
 // fresh one — on a bar that is fixed on screen, and once a second for the whole of a rest. The
@@ -41,7 +41,8 @@ export default function TabBar({ onStart, onPick }) {
   if (!user && !isGuest) return null
   const cur = loc.pathname.split('/')[1] || 'home'
   // A screen without a tab of its own lights the tab it is opened from (Muscles from both).
-  const PARENT = { history: 'stats', 'structural-balance': 'stats', tools: 'stats', 'progress-photos': 'stats', measurements: 'stats', settings: 'home', checkin: 'home', muscles: 'library', trainer: user?.trainer ? null : 'home' }
+  const PARENT = { history: 'stats', 'structural-balance': 'stats', tools: 'stats', 'progress-photos': 'stats', measurements: 'stats', settings: 'home', checkin: 'home', muscles: 'library', trainer: 'home' }
+  if (user?.trainer) delete PARENT.trainer   // the cabinet has a tab of its own (ourLastTab)
   const parent = cur === 'muscles' && loc.state?.from === '/stats' ? 'stats' : PARENT[cur]
   const on = k => cur === k || parent === k
 
@@ -84,19 +85,7 @@ export default function TabBar({ onStart, onPick }) {
   }
   const holdEnd = () => { if (hold.current !== 'fired') { clearTimeout(hold.current); hold.current = null } }
 
-  // A Telegram client's diary read only: no Start button, no plan, no library; the sections the client opened, and the way back.
-  if (isReadonlyMode()) {
-    const g = diaryGrants()
-    return (
-      <nav id="tabbar">
-        <Tab active={cur === 'home'} icon="house" label={t('Home')} onClick={() => switchTab('/home')} />
-        {g.history && <Tab active={cur === 'history'} icon="history" label="История" onClick={() => switchTab('/history')} />}
-        {g.stats && <Tab active={cur === 'stats'} icon="chart" label={t('Stats')} onClick={() => switchTab('/stats')} />}
-        {g.measures && <Tab active={cur === 'measurements'} icon="scale" label="Замеры" onClick={() => switchTab('/measurements')} />}
-        <Tab active={false} icon="chevronLeft" label="К подопечным" onClick={leaveManagedDiary} />
-      </nav>
-    )
-  }
+  if (isReadonlyMode()) return <ReadonlyTabs Tab={Tab} cur={cur} go={switchTab} />
   return (
     <nav id="tabbar">
       <Tab active={on('home')} icon="house" label={t('Home')} dot={trouble} onClick={() => switchTab('/home')} tour="tab-home" />
@@ -117,13 +106,8 @@ export default function TabBar({ onStart, onPick }) {
           : <span>{S.active ? (cur === 'workout' ? t('Workout') : S.active.editingWorkoutId ? t('Edit workout') : t('Resume')) : t('Start')}</span>}
       </button>
       <Tab active={on('stats')} icon="chart" label={t('Stats')} onClick={() => switchTab('/stats')} tour="tab-stats" />
-      {/* In a client's diary opened by the trainer the exercise library is not there; the way back to the cabinet is. */}
-      {isManagedMode()
-        ? <Tab active={false} icon="chevronLeft" label="К подопечным" onClick={leaveManagedDiary} />
-        : user?.trainer
-          // A trainer's last tab is the cabinet; the library is one tap away from it.
-          ? <Tab active={on('trainer')} icon="personCircle" label="Кабинет" onClick={() => switchTab('/trainer')} />
-          : <Tab active={on('library')} icon="dumbbell" label={t('Exercises')} onClick={() => switchTab('/library')} tour="tab-library" />}
+      {ourLastTab({ Tab, cur, user, go: switchTab })
+        || <Tab active={on('library')} icon="dumbbell" label={t('Exercises')} onClick={() => switchTab('/library')} tour="tab-library" />}
     </nav>
   )
 }

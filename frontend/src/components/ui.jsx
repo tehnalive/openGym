@@ -15,7 +15,7 @@
 
 import { useRef, useState, useEffect, useLayoutEffect, useCallback, forwardRef, createContext, useContext, useId } from 'react'
 import Icon from './Icon.jsx'
-import { sheetKeyboardInsets, watchKeyboardViewport } from '../lib/use-sheet-keyboard.js'
+import { sheetKeyboardInsets } from '../lib/use-sheet-keyboard.js'
 import { NATIVE_KEYBOARD_EVENT } from '../lib/native-keyboard.js'
 import { t, useLang } from '../lib/i18n.js'
 import { nameIn } from '../lib/a11y-name.js'
@@ -485,9 +485,13 @@ function SelectSheet({ title, value, options, onChange, search, close }) {
     if (!viewport) return
     const sync = () => syncPickerViewport()
     sync()
-    const stop = watchKeyboardViewport(sync)
+    viewport.addEventListener('resize', sync)
+    viewport.addEventListener('scroll', sync)
+    window.addEventListener(NATIVE_KEYBOARD_EVENT, sync)
     return () => {
-      stop()
+      viewport.removeEventListener('resize', sync)
+      viewport.removeEventListener('scroll', sync)
+      window.removeEventListener(NATIVE_KEYBOARD_EVENT, sync)
       const sheet = inputRef.current?.closest('.sheet')
       sheet?.style.removeProperty('--picker-keyboard-bottom')
       sheet?.style.removeProperty('--picker-visual-height')

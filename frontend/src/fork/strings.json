@@ -1,0 +1,12 @@
+{
+  "Written by the trainer": {"ar": "سجّله المدرّب", "bn": "প্রশিক্ষক লিখেছেন", "ca": "Escrit per l’entrenador", "cs": "Zapsal trenér", "da": "Skrevet af træneren", "de": "Vom Trainer eingetragen", "es": "Registrado por el entrenador", "fa": "نوشته‌شده توسط مربی", "fi": "Valmentajan kirjaama", "fr": "Saisi par le coach", "he": "נרשם על ידי המאמן", "hi": "कोच ने दर्ज किया", "hu": "Az edző rögzítette", "id": "Dicatat oleh pelatih", "it": "Registrato dall’allenatore", "ja": "トレーナーが記録", "ko": "트레이너가 기록함", "lt": "Įrašė treneris", "pl": "Wpisane przez trenera", "pt": "Registrado pelo treinador", "ru": "Записал тренер", "sv": "Inlagt av tränaren", "th": "เทรนเนอร์บันทึกให้", "tr": "Antrenör kaydetti", "uk": "Записав тренер", "vi": "Do huấn luyện viên ghi", "zh-TW": "由教練記錄", "zh": "由教练记录"},
+  "Telegram bot messages": {"ru": "Сообщения Telegram-бота"},
+  "Workout updates": {"ru": "Сообщения о тренировке"},
+  "A short summary after a newly saved workout.": {"ru": "Краткий итог после сохранения новой тренировки."},
+  "Weekly progress recap": {"ru": "Итоги за неделю"},
+  "Workouts, working sets, volume and trained muscle groups.": {"ru": "Количество тренировок и рабочих подходов, объём и задействованные группы мышц."},
+  "The weekly recap arrives on Monday morning in your local timezone.": {"ru": "Итоги за неделю приходят в понедельник утром по вашему часовому поясу."},
+  "Open the bot chat and press Start first": {"ru": "Сначала откройте чат с ботом и нажмите Start"},
+  "Open the bot chat": {"ru": "Открыть чат с ботом"},
+  "Telegram bot notifications are unavailable on this server.": {"ru": "Уведомления Telegram-бота на этом сервере недоступны."}
+}

@@ -13,7 +13,6 @@ import { avatarOf, initialOf, setAvatarPhoto, setAvatarPreset, clearAvatar, AVAT
 import { useMediaUrl } from './CustomMedia.jsx'
 import { mediaErrorText } from './CustomMediaField.jsx'
 import Glyph from './Glyph.jsx'
-import ProfileAvatar from './ProfileAvatar.jsx'
 import Icon from './Icon.jsx'
 import { Section, Row, Button } from './ui.jsx'
 
@@ -25,6 +24,7 @@ import { PinnedBadges, profileBadgesSheet } from './Streak.jsx'
 import { streakInfo } from '../lib/streak.ts'
 import { isOn } from '../lib/modules.js'
 
+import ProfileAvatar from '../fork/ProfileAvatar.jsx'
 export function avatarErrorText(e) {
   if (e?.code === 'type') return t('That isn’t a photo. Try a JPEG, PNG, WebP or HEIC.')
   return mediaErrorText(e)
@@ -34,8 +34,6 @@ export function avatarErrorText(e) {
  * The round face: the photo, else the built-in picture, else the name's first letter, else the
  * person icon. `name` is whose letter to show (null: no letter, the icon). Decorative; the name is
  * always written beside it.
- * Fork: a profile that signed in through Telegram and set nothing here shows its Telegram photo
- * instead of the letter (components/ProfileAvatar.jsx).
  */
 export function AvatarFace({ name = null, className = 'sp-avatar' }) {
   const S = useStore(s => s.S)
@@ -43,9 +41,9 @@ export function AvatarFace({ name = null, className = 'sp-avatar' }) {
   const photo = a?.type === 'photo' ? a.m : null
   const { url, status } = useMediaUrl(photo)
   const [broken, setBroken] = useState(null)
-  const user = useStore(s => s.user)
   const initial = initialOf(name)
-  if (!a && name && user?.avatarUrl) return <ProfileAvatar user={user} className={className} />
+  const user = useStore(s => s.user)
+  if (!a && name && user?.avatarUrl) return <ProfileAvatar user={user} className={className} />   // the fork: the Telegram photo
   const showPhoto = photo && status === 'ready' && url && broken !== url
   const kind = showPhoto ? 'photo' : a?.type === 'preset' ? 'preset' : initial ? 'letter' : 'none'
   return <span className={className + (kind !== 'none' ? ' on' : '') + ' av-' + kind} aria-hidden="true" data-avatar={kind}>

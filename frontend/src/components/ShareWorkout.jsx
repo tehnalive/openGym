@@ -23,7 +23,6 @@ import { makeCanvas, toPng, currentAccent, isRtl, shareImage, saveImage } from '
 import { MOBILE } from '../lib/mobile.js'
 import { viewAspect, CARD_FONT } from '../lib/workout-card.js'
 import { BRAND } from '../lib/card-draw.js'
-import { APP_NAME } from '../lib/brand.js'
 import {
   shareCardModel, layoutShareCard, drawShareCard, sharePalette, customPalette, pickedColor, shownElements, panBy, zoomTo, shadeFor,
   SHARE_TEMPLATES, SHARE_LOOKS, SHARE_FORMATS, SHARE_FORMAT_IDS, SHARE_BG_PRESETS, SHARE_INK_PRESETS, SHARE_HI_PRESETS, ZOOM_MAX,
@@ -287,7 +286,7 @@ export default function ShareWorkout({ w, close }) {
     setBusy(true)
     const blob = await toPng(canvasRef.current)
     if (!blob) { toast(t('Could not create the image')); setBusy(false); return }
-    const done = await how(blob, `zhimolost-workout-${day}${pref.template === 'sticker' ? '-sticker' : isFull ? '-full' : ''}.png`, w.name || APP_NAME, toast)
+    const done = await how(blob, `opengym-workout-${day}${pref.template === 'sticker' ? '-sticker' : isFull ? '-full' : ''}.png`, w.name || 'openGym', toast)
     setBusy(false)
     if (done !== false) close?.()
   }

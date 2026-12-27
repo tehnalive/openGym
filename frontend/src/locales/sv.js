@@ -3190,7 +3190,6 @@ export default {
   '{0} programme': '{0} program',
   '{0} programmes': '{0} program',
   'Try the Halloween app icon': 'Testa Halloween-appikonen',
-  'Written by the trainer': 'Inlagt av tränaren',
   // --- workout: a likely typo asked about at the tick ---
   'Is that right?': 'Stämmer det?',
   'Weight: {0} is more than twice your heaviest, {1}.': 'Vikt: {0} är mer än dubbelt så mycket som ditt tyngsta, {1}.',

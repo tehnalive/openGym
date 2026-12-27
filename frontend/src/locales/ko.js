@@ -3143,7 +3143,6 @@ export default {
   '{0} programme': '프로그램 {0}개',
   '{0} programmes': '프로그램 {0}개',
   'Try the Halloween app icon': '핼러윈 앱 아이콘 써 보기',
-  'Written by the trainer': '트레이너가 기록함',
   // --- workout: a likely typo asked about at the tick ---
   'Is that right?': '맞나요?',
   'Weight: {0} is more than twice your heaviest, {1}.': '무게: {0}은(는) 최고 기록 {1}의 두 배가 넘어요.',

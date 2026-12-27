@@ -4,8 +4,6 @@
 // loads, the React subscription hook) live in i18n.js and re-export from here.
 import type { Exercise, LocaleDict, PluralForms } from '../types/library.ts'
 
-import { brandText } from './brand.js'
-
 export const LANGS: Record<string, string> = {
   en: 'English', de: 'Deutsch', 'de-CH': 'Deutsch (Schweiz)', es: 'Español', fr: 'Français',
   it: 'Italiano', pt: 'Português (Portugal)', 'pt-BR': 'Português (Brasil)', pl: 'Polski', cs: 'Čeština', lt: 'Lietuvių',
@@ -93,7 +91,6 @@ export function t(s: string, ...args: unknown[]): string {
     const forms = v
     v = (typeof args[0] === 'number' && forms[pluralCategory(args[0])]) || forms.other || forms.many || forms.one || s
   }
-  v = brandText(v) as string
   for (let i = 0; i < args.length; i++) v = v.replaceAll('{' + i + '}', args[i] as string)
   return v
 }
@@ -129,7 +126,7 @@ export function tn(one: string, other: string, n: number, ...rest: unknown[]): s
   if (forms && typeof forms === 'object') {
     const form = forms[pluralCategory(n)] || forms.other || forms.many || forms.one
     if (form) {
-      let v = brandText(form)
+      let v = form
       const args = [n, ...rest]
       for (let i = 0; i < args.length; i++) v = v.replaceAll('{' + i + '}', args[i] as string)
       return v

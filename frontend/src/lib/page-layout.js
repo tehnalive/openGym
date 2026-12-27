@@ -25,6 +25,7 @@ export const PAGES = {
     { id: 'recovery', label: 'Recovery tips', needs: 'health' },
     { id: 'deload', label: 'Deload week' },
     { id: 'challenges', label: 'Challenges' },
+    { id: 'checkin', label: 'Check in', needs: 'checkin' },
     // Settings → Look & Home has had a switch for this card since v1.3: it stays the one truth.
     { id: 'bodyweight', label: 'Body weight', legacy: 'showWeightCard', needs: 'body' },
     // Body measurements (Discord, tatito786891): new in 1.4.7. Shown or hidden is kept in its own
@@ -62,6 +63,7 @@ export const groupOf = (c, S) => (typeof c?.group === 'function' ? c.group(S) : 
 // ids switched off, S.statsLinksOff, so a row new in a later version shows up on its own.
 export const STATS_LINKS = [
   { id: 'measurements', label: 'Body measurements', needs: 'body' },
+  { id: 'photos', label: 'Progress photos', needs: 'body' },
   { id: 'balance', label: 'Structural balance' },
   { id: 'journal', label: 'Journal' },
   { id: 'tools', label: 'Tools' },
@@ -70,7 +72,7 @@ export const STATS_LINKS = [
 ]
 const linksOff = S => list(S?.statsLinksOff)
 /** Whether a row of the More list is kept. */
-export const linkShown = (S, id) => !linksOff(S).includes(id)
+export const linkShown = (S, id) => STATS_LINKS.some(l => l.id === id) && !linksOff(S).includes(id)
 /** Keeps or drops a row of the More list. Mutates the draft `s`. */
 export function setLinkShown(s, id, on) {
   const off = linksOff(s).filter(x => x !== id)

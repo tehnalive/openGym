@@ -143,15 +143,13 @@ export default function AdminCoach() {
   </div>
 
   const meta = d.providers.find(p => p.id === d.provider) || {}
-  const configProblem = d.configProblem || null
   const authState = d.auth?.state
   const authed = authState === 'connected' || authState === 'not-required' || authState === 'optional'
   const needsEndpoint = !!meta.baseUrl
   const hasEndpoint = !needsEndpoint || !!d.baseUrl
-  const live = d.enabled && d.runtime.ok && authed && hasEndpoint && !configProblem
+  const live = d.enabled && d.runtime.ok && authed && hasEndpoint
 
   const status = !d.enabled ? adminT('Off. Users won’t see the Coach anywhere in the app.')
-    : configProblem ? adminT('On, but refused:') + ' ' + configProblem
     : live ? <>{adminT('On')} · {meta.label}{d.model ? ' · ' + d.model : ''}</>
       : !hasEndpoint ? adminT('On, but no endpoint yet. Finish step 2.')
         : !authed ? adminT('On, but no credential yet. Finish the Credential step.')
@@ -166,7 +164,7 @@ export default function AdminCoach() {
     { sourceTitle: COACH_GROUP_COPY[2][0], hint: COACH_GROUP_COPY[2][1], items: d.providers.filter(p => TESTING_IDS.includes(p.id)) }
   ]
 
-  const hasCredentialStep = !!(meta.setupToken || meta.apiKey || meta.envKey || meta.signIn === 'chatgpt')
+  const hasCredentialStep = !!(meta.setupToken || meta.apiKey || meta.signIn === 'chatgpt')
   const lists = !!(meta.http || meta.signIn === 'chatgpt')
   // The model this provider was explicitly GIVEN — as opposed to `d.model`, which falls back to
   // the provider's own default. Both halves of the Model step (the dropdown and the free-text
@@ -269,10 +267,7 @@ export default function AdminCoach() {
         <div className="row" style={{ gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
           <CredentialPill auth={d.auth} />
         </div>
-        {meta.envKey ? <div className="adm-hint">{authState === 'connected'
-          ? <>{adminT('The key is set in the server environment')} (<code>{meta.envKey}</code>). {adminT('It is never stored in the database or shown here.')}</>
-          : <>{adminT('No key yet. Set it in the server environment and restart the api container; it cannot be entered here.')} <code>{meta.envKey}</code></>}</div>
-        : authState === 'connected' ? <>
+        {authState === 'connected' ? <>
           <div className="adm-hint">{adminT('Connected')}{d.auth.account ? ' ' + adminT('as') + ' ' + d.auth.account : ''}{' '}{adminT('via')}{' '}{credentialLabel(d.auth.type)}{d.auth.connectedAt ? ' · ' + adminT('added') + ' ' + rel(d.auth.connectedAt) : ''}. {adminT('The key is stored encrypted and is never shown again.')}</div>
           <div className="adm-actions">
             {meta.apiKey && <Button size="sm" variant="tinted" icon="lock" disabled={busy}

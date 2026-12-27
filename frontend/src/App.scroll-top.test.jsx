@@ -30,7 +30,7 @@ const appear = async find => {
   return get()
 }
 const start = async (hash, S = JSON.parse(JSON.stringify(DEF))) => {
-  useStore.setState({ S: { ...S, firstRunVersion: 1 } })   // Fork: past the first-run screen
+  useStore.setState({ S })
   window.location.hash = hash
   await act(async () => { root.render(<App />) })
 }

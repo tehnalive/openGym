@@ -16,6 +16,7 @@ import Icon from './Icon.jsx'
 import { Button, Section, Row } from './ui.jsx'
 import '../coach.css'
 
+import CoachNotice from '../fork/CoachNotice.jsx'
 // Literal t() calls, so check-source-strings sees every line.
 const LINES = {
   plan: () => t('Your plan: routines, exercises, sets, reps and schedule'),
@@ -52,7 +53,7 @@ function ConsentSheet({ target, onAnswer }) {
       {sharedLines().map(line => <div key={line} className="ob-consent-row"><Icon name="check" /><div><span>{line}</span></div></div>)}
     </div>
     <div className="ob-fine">
-      {target.notice && <div>{target.notice}</div>}
+      {server && <CoachNotice />}
       <div>{t('Your name, email and sign-in stay put. {0} handles the rest under its own privacy terms.', target.name)}</div>
       <div>{t('Change your mind anytime under AI data sharing in the Coach menu.')}</div>
     </div>

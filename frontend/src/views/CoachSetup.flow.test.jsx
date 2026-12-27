@@ -165,23 +165,24 @@ describe('CoachSetup — bringing your own key', () => {
   it('offers every provider the shared table lists, as a big card or a chip, Anthropic picked', async () => {
     await mount(); await openByok()
     const shown = [...all('.cs-card-t').map(c => c.textContent), ...all('.chip').map(c => c.textContent)]
-    for (const p of Object.values(HTTP_PROVIDERS).filter(p => !p.serverOnly)) expect(shown).toContain(p.label)
+    for (const p of Object.values(HTTP_PROVIDERS)) expect(shown).toContain(p.label)
     expect(shown).toContain('On my network')
     expect(chip('Anthropic API').classList.contains('on')).toBe(true)
   })
 
   it('a pasted key of another provider switches to it and says so', async () => {
     await mount(); await openByok()
-    await typeIn(field('password'), 'sk-proj-' + 'a'.repeat(40))
-    expect(chip(HTTP_PROVIDERS.openai.label).classList.contains('on')).toBe(true)
-    expect(mocks.toast).toHaveBeenCalledWith(expect.stringMatching(/OpenAI/))
+    await typeIn(field('password'), 'sk-or-v1-' + 'a'.repeat(40))
+    expect(chip('OpenRouter').classList.contains('on')).toBe(true)
+    expect(mocks.toast).toHaveBeenCalledWith(expect.stringMatching(/OpenRouter key/))
   })
 
-  // Fork: OpenRouter's key lives in the server's environment only (api/coach/adapters/openrouter.js).
-  it('does not offer OpenRouter, nor its sign-in', async () => {
+  it('OpenRouter offers its sign-in and a link to make a key', async () => {
     await mount(); await openByok()
-    expect(chip('OpenRouter')).toBeUndefined()
-    expect(btn('Sign in with OpenRouter')).toBeUndefined()
+    await click(chip('OpenRouter'))
+    expect(btn('Sign in with OpenRouter')).toBeTruthy()
+    expect(btn('Paste a code instead')).toBeTruthy()
+    expect(rowTitled('Get a key from OpenRouter')).toBeTruthy()
   })
 
   it('names every category the payload is built from, in that order, and where it would go', async () => {

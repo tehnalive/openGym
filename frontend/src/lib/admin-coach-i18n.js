@@ -28,10 +28,6 @@ export const failureTitle = cls => ({
   // The four ways a provider call fails that used to be one line, "The provider returned an
   // error", on this card and in the chat. Each has its own fix; naming it is the point.
   quota: adminT("The provider is out of quota, or rate limiting this instance"),
-  // The fork's own classes (api/coach/messages.js): the guarded, free-only OpenRouter provider.
-  ratelimit: adminT("The provider answered 429: rate limit, or the free daily quota is used up"),
-  offtopic: adminT("The model marked the request as not about training; the user was shown the fixed refusal"),
-  modelgone: adminT("The model is not available to this key (check OPENROUTER_MODEL)"),
   schema: adminT("The provider would not serve the request shape we send (try another model)"),
   outage: adminT("The provider was having an outage (5xx after its own retries)"),
   cutoff: adminT("The connection dropped while the model was thinking or answering (a NAT, proxy or CDN idle limit)"),

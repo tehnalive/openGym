@@ -1,8 +1,6 @@
 import { create } from 'zustand'
 import { unlink as unlinkNutrition } from '../lib/sister-nutrition.js'
 import { api, setRemoteAuth } from '../lib/api.js'
-import { isTelegramLaunch, loadTelegram, prepareTelegram, telegramError } from '../lib/telegram.js'
-import { capturePendingShare } from '../lib/plan-link.js'
 import { localTZ } from '../lib/format.ts'
 import { t } from '../lib/i18n.js'
 import { registerCustom, healCustomEx } from '../lib/exercises.ts'
@@ -38,6 +36,7 @@ import { sanitizeAccent, NEW_ACCENT } from '../lib/accent.js'
 import { registerExerciseAliases } from '../lib/exercise-aliases.js'
 import { pushSupported, disablePush } from '../lib/push.js'
 
+import { telegramStore } from '../fork/telegram-store.js'
 const KEY = 'gym_state_v1'
 // Where the saved copy stands with the server: the revision it descends from, and its own `_ts`
 // at that moment. `rev` goes back to the server as `baseRev` on every push, so a write over a
@@ -228,8 +227,14 @@ export const DEF = {
   // kind of code the gym issued. Just data, so it syncs and backs up like everything else.
   //   [{ id, label, value, fmt }]
   gymCards: [],
-  // Legacy selection for gymCards, kept with the stored card data for profile compatibility.
+  // The card the check-in screen last settled on, so it reopens where you left it (handy when
+  // you have more than one gym). Holds a gymCards id, or null before any card exists / is chosen;
+  // a stale id (card since removed) is simply ignored by the view.
   lastGymCardId: null,
+  // Whether the check-in feature is on at all (Settings toggle). Off hides the Home
+  // card and the /checkin route; the saved gymCards stay so turning it back on restores them.
+  // Defaults on; an older profile without the key reads as on (`!== false`).
+  checkIn: true,
   // Whether the body-weight summary card is shown on Home. Off only hides that card: existing
   // entries, Stats, imports and the separate pre-workout weigh-in flow keep working.
   // Defaults on; an older profile without the key reads as on (`!== false`).
@@ -402,14 +407,10 @@ const workoutShape = a => a ? JSON.stringify([a.id, a.start, (a.entries || []).m
   (e.sets || []).map(x => [!!x.done, !!x.sides?.L?.done, !!x.sides?.R?.done])])]) : null
 
 export const useStore = create((set, get) => {
-  const telegramLaunch = !MOBILE && !DEMO && isTelegramLaunch()
-  let telegramBoot = null
-  let telegramUid = null
-  let telegramCleanup = null
-  const telegramBlocked = () => telegramLaunch && !['ready', 'adopting'].includes(get()?.telegram?.status)
-  // The profile a sync request is made for (`tok`, currentSession below), checked again by the server
-  // (api/server.js stateIdentityMatches): another window may have replaced the cookie under this one.
-  const ownerHeaders = tok => tok.uid ? { 'X-OpenGym-User': tok.uid } : {}
+  // The fork: sign-in through Telegram (fork/telegram-store.js). `api` is openGym's own outside a Telegram window.
+  const tg = telegramStore(set, get, () => ({ currentSession, readOwner, keepForPrevious, stopTimers, hasData, readStashes, writeStashes, stashKey, serverBase, clone, forgetSync, persist, restartedState, finishBoot,
+    letGo: () => { clearTimeout(pushTm); pushTm = null; pushAgain = false; return [pushing, pulling] } }))
+  const { api } = tg
   let pushTm = null
   let saveTm = null
   let toldTooLarge = false
@@ -558,7 +559,6 @@ export const useStore = create((set, get) => {
   // pairing are the same thing to the person holding it — the device has to be paired or signed
   // in again, and nothing on it is lost meanwhile.
   const failed = (e, extra = {}) => {
-    if (telegramLaunch && e?.data?.code === 'account-changed') set({ ready: false, telegram: { status: 'error', message: 'В другой вкладке изменился аккаунт. Повторите вход через Telegram.' } })
     const lastError = { status: e?.status ?? 0, code: e?.code || (e?.status === 401 ? 'auth' : isNetworkError(e) ? 'network' : 'http') }
     if (refused(e)) setSync({ auth: true, offline: false, lastError, ...extra })
     else if (isNetworkError(e)) setSync({ offline: true, lastError, ...extra })
@@ -612,9 +612,7 @@ export const useStore = create((set, get) => {
     if (syncSession.uid !== (get()?.user?.id ?? null) || syncSession.server !== serverBase()) openSession()
     return syncSession
   }
-  // Fork: Telegram windows share this origin, and another one's sign-in shows in the owner on disk
-  // before its storage event reaches this window. A request made for the previous owner is stale then.
-  const isCurrent = tok => tok === currentSession() && (!telegramLaunch || !tok.uid || readOwner() === tok.uid)
+  const isCurrent = tok => tok === currentSession()
   // Another account, or another server: what was armed for the previous one goes too.
   const newSession = () => {
     openSession()
@@ -811,7 +809,6 @@ export const useStore = create((set, get) => {
   // server is pushed on the same occasion. A phone that sat in a pocket all afternoon and a
   // desktop tab left open all week used to show, and then push, whatever they last had.
   const checkRev = async (force = false) => {
-    if (telegramBlocked()) return
     if (sandbox) return
     if (!get().user || !get().ready || document.visibilityState === 'hidden') return
     if (!force && Date.now() - lastCheck < CHECK_MIN_MS) return
@@ -825,13 +822,12 @@ export const useStore = create((set, get) => {
     if (!base || owes()) return get().pullState()
     const tok = currentSession()
     try {
-      const { rev, wid } = await api('/api/data/rev', { headers: ownerHeaders(tok) })
+      const { rev, wid } = await api('/api/data/rev')
       if (!isCurrent(tok)) return
       if (rev !== base.rev || (base.wid && wid && wid !== base.wid)) return get().pullState()
       confirmed(get().S)   // nothing moved on either side
     } catch (e) {
       if (!isCurrent(tok)) return
-      if (e.data?.code === 'account-changed') { failed(e); return }
       if (isNetworkError(e) || refused(e)) failed(e)
       else return get().pullState()   // a server that lacks the route (older API) — the full pull knows the old protocol
     }
@@ -890,7 +886,6 @@ export const useStore = create((set, get) => {
 
   let noGzip = false   // a gzipped push was refused this run: send plain from now on
   const doPush = async (tok, attempt = 0) => {
-    if (telegramBlocked()) return
     const S = get().S
     const { base } = metaOf()
     // A forced push is one attempt. One that fails is retried as an ordinary push against the
@@ -914,7 +909,7 @@ export const useStore = create((set, get) => {
       // gets the same push plain right away, and plain for the rest of the run.
       const gzip = !noGzip && !!get().config?.gzip_body
       let r
-      try { r = await api('/api/data', { method: 'PUT', headers: ownerHeaders(tok), body: JSON.stringify(body), gzip }) }
+      try { r = await api('/api/data', { method: 'PUT', body: JSON.stringify(body), gzip }) }
       catch (e) {
         // An older server reads the gzip bytes as JSON and says `invalid json`; a proxy that
         // broke them on the way gets `invalid gzip`; 415 is an encoding it does not take. A 403
@@ -924,7 +919,7 @@ export const useStore = create((set, get) => {
         // Not for an account or server this device has left: that body must not go out again.
         if (!gzip || !refusedGzip || !isCurrent(tok)) throw e
         noGzip = true
-        r = await api('/api/data', { method: 'PUT', headers: ownerHeaders(tok), body: JSON.stringify(body) })
+        r = await api('/api/data', { method: 'PUT', body: JSON.stringify(body) })
       }
       // Answered for an account or a server this device has left: none of it is this copy's.
       if (!isCurrent(tok)) return
@@ -945,7 +940,6 @@ export const useStore = create((set, get) => {
     } catch (e) {
       // Nor is a refusal: above all, a 409's server copy is that account's, never merged here.
       if (!isCurrent(tok)) return
-      if (e.data?.code === 'account-changed') { failed(e); return }
       if (e.status === 409 && e.data && attempt < 2) {
         // Another device wrote since this one last read. The server sent its document along;
         // merge and push once more against that revision. A second refusal in a row leaves the
@@ -1008,7 +1002,6 @@ export const useStore = create((set, get) => {
     if (e.key !== 'gym_owner') return
     const owner = readOwner()
     if (owner === seenOwner) return
-    if (telegramLaunch && telegramUid && seenOwner === telegramUid) keepForPrevious(seenOwner)
     if (sandbox) get().leaveTourSandbox()
     clearTimeout(pushTm)
     pushTm = null
@@ -1031,11 +1024,6 @@ export const useStore = create((set, get) => {
     stopTimers(true)
     // The copy in memory is no longer the one the requests in flight were made for.
     newSession()
-    // A different Telegram window may share this origin and cookie jar. Never follow its login.
-    if (telegramLaunch && telegramUid && owner !== telegramUid) {
-      set({ ready: false, telegram: { status: 'error', message: 'В другой вкладке изменился аккаунт. Повторите вход через Telegram.' } })
-      return
-    }
     takeSaved()
   })
   // Another tab of this browser synced — its marker moved to a revision this tab's copy does not
@@ -1084,7 +1072,7 @@ export const useStore = create((set, get) => {
   // this tab is signed in too, as a tab opened now would be. The session cookie is the browser's.
   // A guest's workout carried into the account shows here again.
   const followSignIn = () => {
-    if (telegramBlocked() || (telegramLaunch && telegramUid && readOwner() !== telegramUid)) return false
+    if (tg.on) return false
     if (get()?.user || handedOver) return false
     const owner = readOwner()
     if (!owner || owner !== seenOwner || readWidOwner() !== owner || readWid() !== seenWid) return false
@@ -1392,7 +1380,7 @@ export const useStore = create((set, get) => {
     const sameAccount = owedMark ? !!owedMark.rejoined : rejoined
     if (owedMark?.alwaysAsk) alwaysAsk = true
     let res
-    try { res = await api('/api/data', { headers: ownerHeaders(tok) }) }
+    try { res = await api('/api/data') }
     catch (e) {
       if (gone()) return STALE
       failed(e)
@@ -1415,7 +1403,7 @@ export const useStore = create((set, get) => {
     // the server's, so the next pull still brings in what changed.
     const reread = async () => {
       if (!asked) return
-      try { const r = await api('/api/data', { headers: ownerHeaders(tok) }); if (r && r.state) ({ state, rev } = r) } catch { /* the first read */ }
+      try { const r = await api('/api/data'); if (r && r.state) ({ state, rev } = r) } catch { /* the first read */ }
     }
     const takeServer = () => {
       const copy = sanitizeAccent(Object.assign(clone(DEF), state))
@@ -1573,16 +1561,13 @@ export const useStore = create((set, get) => {
   meta.set(S0, { base: readStoredSync(), owed: storedOwed() })
   const user0 = (() => { try { return JSON.parse(localStorage.getItem('gym_user')) || null } catch { return null } })()
   adoptHold = !!user0 && readAdopt()?.uid === user0.id
-  syncSession = { uid: telegramLaunch ? null : user0?.id ?? null, server: serverBase() }
+  syncSession = { uid: user0?.id ?? null, server: serverBase() }
   const sync0 = { offline: false, pending: storedOwed(), auth: false, lastError: null, lastSynced: (() => { try { return +localStorage.getItem(SYNCED_AT_KEY) || 0 } catch { return 0 } })(), server: serverBase(), held: adoptHold }
   sync0.status = statusOf(sync0, user0)
 
-  return {
+  return tg.extend({
     S: S0,
-      telegram: { status: telegramLaunch ? 'pending' : 'off', message: '' },
-      // main.jsx starts media sync at module startup too. A cached user must not authorize
-      // those background uploads while Telegram is still exchanging its current identity.
-      user: telegramLaunch ? null : user0,
+    user: user0,
     ready: false,
     // The connection as the screens show it — see statusOf above for every field.
     sync: sync0,
@@ -1711,7 +1696,6 @@ export const useStore = create((set, get) => {
     // reset loses exactly those, and keeps whatever else it holds, whatever its dates say.
     // Resolves once the server's names are in (or could not be had).
     resetEverything() {
-      if (telegramBlocked()) return Promise.resolve()
       const cur = get().S
       const S = restartedState(cur)
       S.resetAt = Math.max(Date.now(), highestStamp(cur) + 1)
@@ -1719,7 +1703,7 @@ export const useStore = create((set, get) => {
       get().replaceState(S, !!get().user)
       if (!get().user) return Promise.resolve()
       const tok = currentSession()
-      return api('/api/data', { headers: ownerHeaders(tok) }).then(res => {
+      return api('/api/data').then(res => {
         if (!isCurrent(tok)) return
         const now = get().S
         if (!res?.state || now.resetAt !== S.resetAt) return
@@ -1734,7 +1718,6 @@ export const useStore = create((set, get) => {
     // them in instead (importBackup). null when there are none, when nobody is signed in, or when
     // the server cannot be asked — the replace then goes as it always has.
     async importConflict(backup) {
-      if (telegramBlocked()) return null
       // No account (a phone in local mode, a guest): this copy is the only one there is, so the
       // workouts it holds that the backup lacks are asked about the same way, never just replaced.
       if (!get().user) {
@@ -1745,7 +1728,7 @@ export const useStore = create((set, get) => {
       }
       let res
       const tok = currentSession()
-      try { res = await api('/api/data', { headers: ownerHeaders(tok) }) } catch { return null }
+      try { res = await api('/api/data') } catch { return null }
       if (!isCurrent(tok)) return null
       const state = res?.state
       importRead = { uid: get().user?.id, state: state || null, rev: res?.rev ?? null }
@@ -1865,10 +1848,6 @@ export const useStore = create((set, get) => {
     // `adopt` (a sign-in, a pairing — { alwaysAsk } for a device link): adoptProfile follows and
     // decides what becomes of this copy; until it has, nothing is pulled or pushed (ADOPT_KEY).
     setUser(u, { adopt } = {}) {
-      if (telegramLaunch && get().telegram?.status === 'ready') {
-        if (u && u.id !== telegramUid) throw new Error('Telegram identity must be verified again')
-        if (!u) set({ ready: false, telegram: { status: 'error', message: 'Вы вышли из дневника. Для продолжения повторите вход через Telegram.' } })
-      }
       const was = get().user?.id ?? null
       const wasHeld = adoptHold   // the hold of the account signed in so far, before this one's goes on
       if (u) {
@@ -1947,7 +1926,6 @@ export const useStore = create((set, get) => {
     // many asked), and the promise returned covers that follow-up too, so a caller that awaits
     // before signing out knows the last change is on the server.
     async pushState() {
-      if (telegramBlocked()) return
       if (!get().user) return
       if (sandbox) { sandbox.owesPush = true; return }
       clearTimeout(pushTm)
@@ -1968,7 +1946,6 @@ export const useStore = create((set, get) => {
     // in the debounce goes first — the server's answer is then the one that already includes it,
     // and the push itself is what catches a conflict.
     async pullState() {
-      if (telegramBlocked()) return
       if (adoptHold) return   // as pushState: adoptProfile reads the server itself
       if (sandbox) return
       const tok = currentSession()
@@ -1978,7 +1955,7 @@ export const useStore = create((set, get) => {
           if (pushTm) { clearTimeout(pushTm); pushTm = null; await get().pushState() }
           else if (pushing) await pushing
           if (!isCurrent(tok)) return
-          const res = await api('/api/data', { headers: ownerHeaders(tok) })
+          const res = await api('/api/data')
           // Read for an account or a server this device has left: dropped, whatever it holds.
           if (!isCurrent(tok)) return
           lastCheck = Date.now()
@@ -2265,61 +2242,8 @@ export const useStore = create((set, get) => {
       await mediaStore.clearAll().catch(() => {})
     },
 
-    // The Mini App must replace any old cookie BEFORE /me, sync, or the saved user's screens.
-    // One exchange even when React StrictMode runs the boot effect twice. A failed attempt is
-    // retried only by the barrier button; it never falls through to the previous browser login.
-    bootTelegram() {
-      if (telegramBoot) return telegramBoot
-      if (get().telegram.status === 'ready' && get().user?.id === telegramUid && readOwner() === telegramUid) return Promise.resolve()
-      set({ ready: false, telegram: { status: 'pending', message: '' } })
-      clearTimeout(pushTm); pushTm = null; pushAgain = false
-      // Taken before setUser, which lets go of them (newSession): the new cookie waits for the old account's requests.
-      const inFlight = [pushing, pulling].filter(Boolean)
-      get().setUser(null)
-      telegramBoot = (async () => {
-        try {
-          await Promise.allSettled(inFlight)
-          const sdk = await loadTelegram()
-          telegramCleanup?.(); telegramCleanup = prepareTelegram(sdk)
-          // A link to a friend's plan (startapp=p_<id>): remembered here, shown once signed in.
-          capturePendingShare(sdk)
-          const cfg = await get().loadConfig()
-          if (cfg?.telegram_login === false) throw Object.assign(new Error('disabled'), { status: 503 })
-          const res = await api('/api/telegram/login', { method: 'POST', body: JSON.stringify({ initData: sdk.initData }) })
-          if (!res.user?.id || typeof res.user.id !== 'string') throw new Error('bad-response')
-          if (readOwner() !== res.user.id) await stopTimers()
-          // The guest is not the Telegram identity. Keep its copy for manual export/import;
-          // even an active workout must not be silently carried into a new empty profile.
-          if (!readOwner() && (hasData(get().S) || get().S.active)) {
-            const all = await readStashes()
-            const uid = 'device-' + Date.now().toString(36)
-            all[stashKey(serverBase(), uid)] = { server: serverBase(), uid, name: t('This device, before signing in'), at: Date.now(), state: clone(get().S) }
-            if (!await writeStashes(all)) throw new Error('Не удалось сохранить локальные записи. Освободите память устройства и повторите вход.')
-            forgetSync()
-            persist(restartedState(get().S), false, false)
-          }
-          telegramUid = res.user.id
-          get().setUser(res.user, { adopt: { alwaysAsk: true } })
-          const tok = currentSession()
-          set({ telegram: { status: 'adopting', message: '' } })
-          // Guest import is deliberately opt-in later, via the ordinary backup tools.
-          await get().adoptProfile(async () => false, { alwaysAsk: true })
-          if (!isCurrent(tok)) throw new Error('account changed')
-          await get().loadConfig()
-          if (!isCurrent(tok)) throw new Error('account changed')
-          set({ telegram: { status: 'ready', message: '' } })
-          finishBoot()
-        } catch (e) {
-          get().setUser(null)
-          set({ ready: false, telegram: { status: 'error', message: telegramError(e) } })
-        }
-      })().finally(() => { telegramBoot = null })
-      return telegramBoot
-    },
-
     // Boot: ask the server who we are, then pull.
     async boot() {
-      if (telegramLaunch) return get().bootTelegram()
       // Mobile build: no backend by default — restore from the file mirror (the durable copy;
       // localStorage may have been evicted since the last run) and go straight in. Unless this
       // device was paired to a server ("connect to my server" mode, lib/remote.js), in which
@@ -2478,7 +2402,7 @@ export const useStore = create((set, get) => {
       }
       finishBoot()
     }
-  }
+  })
 })
 
 export { hasData }

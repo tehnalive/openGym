@@ -53,7 +53,6 @@ import { cleanCircuit, defaultCircuit, RUNWALK, RUNWALK_WARM, applyProgramAdvanc
 import { modeName, MODE_HINT } from './lib/circuit-copy.js'
 import { REST_MAX, fmtRest, restWheelValue, fmtDuration } from './lib/duration.js'
 import Icon from './components/Icon.jsx'
-import CoachMark from './components/CoachMark.jsx'
 import CommunityBits from './components/CommunityBits.jsx'
 import './views/Community.css'
 import { SeasonDeco } from './components/Seasonal.jsx'
@@ -154,6 +153,8 @@ import { checkinMode, withForm, readForm, goLighter, canGoLighter, LIGHTER_KINDS
 import { sleepHoursOn } from './lib/vitals.js'
 import DailyCheckin from './components/DailyCheckin.jsx'
 
+import CoachMark from './fork/CoachMark.jsx'
+import { cardSnapshot } from './fork/card-snapshot.js'
 const S = () => useStore.getState().S
 const update = (...a) => useStore.getState().update(...a)
 const ui = () => useUI.getState()
@@ -286,7 +287,7 @@ const PLAN_COPY = {
   bands: () => ({ name: t('Resistance bands'), about: t('A set of bands and a door to anchor them.') }),
   hotel: () => ({ name: t('Hotel room'), about: t('Twenty-five minutes between the bed and the desk chair.') })
 }
-export const starterPlanDetails = id => PLAN_COPY[id]?.() ?? null
+export const starterPlanDetails = id => PLAN_COPY[id]?.() ?? null   // the fork's first-run screen
 
 // Adds the plan's routines (reusing one you already have under the same name) and puts them on
 // its weekdays. Existing routines are never touched
@@ -3600,7 +3601,7 @@ export async function exportPlanFile() {
   const st = S(), user = useStore.getState().user
   const bundle = buildPlanBundle(st, user?.name ? t('{0}’s plan', user.name) : '')
   const json = JSON.stringify(bundle, null, 2)
-  const name = 'zhimolost-plan-' + todayISO() + '.json'
+  const name = 'opengym-plan-' + todayISO() + '.json'
   if (MOBILE) { try { await shareExport(json, name) } catch (e) { /* dismissed */ } return }
   const blob = new Blob([json], { type: 'application/json' })
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); URL.revokeObjectURL(a.href)
@@ -4161,9 +4162,8 @@ function WorkoutDetail({ w, close, again }) {
         {entryRows(g.units)}
       </div>
     }) : entryRows(groups[0]?.units || [])}
-    {/* Written by the trainer (TG14, section 16): the mark the server put on the workout. */}
-    {w.via === 'coach' && <div style={{ margin: '0 0 8px' }}><CoachMark w={w} /></div>}
     {/* Progress photos and form-check videos: added and removed right here, on the saved record. */}
+    <CoachMark w={w} block />
     <WorkoutMediaSection w={w} />
     <div className="small muted" style={{ margin: '4px 0 6px' }}>{t('Session note')}</div>
     <textarea ref={noteRef} className="input" rows={2} maxLength={NOTE_MAX} value={note} data-tour="wd-note"
@@ -4331,9 +4331,8 @@ export function WorkoutRow({ w, onClick, tour }) {
     <span className="lrow-i" style={{ width: 34, height: 34, borderRadius: 8, fontSize: 19 }}><Icon name={glyph} /></span>
     <div className="grow"><div className="tt">{w.name}</div>
       <div className="ss">{[fmtDate(w.d, true), ...durPart(w.end - w.start), tn('{0} set', '{0} sets', setsDone(w)), fmtVol(sessionVolume(w, st), st.unit)].join(' · ')}</div>
-      {gym && <div className="ss wrow-gym"><Icon name="house" />{gym}</div>}
-      {/* on its own line under the date: beside the PR badge it squeezed the name column on a narrow screen */}
-      <CoachMark w={w} /></div>
+      <CoachMark w={w} />
+      {gym && <div className="ss wrow-gym"><Icon name="house" />{gym}</div>}</div>
     {mediaN > 0 && <span className="wrow-media" title={tn('{0} photo or video', '{0} photos or videos', mediaN)} aria-label={tn('{0} photo or video', '{0} photos or videos', mediaN)}><Icon name="image" />{mediaN}</span>}
     {w.prs && w.prs.length > 0 && <span className="pr"><Icon name="trophy" />{w.prs.length} PR</span>}
     <Icon name="chevronRight" className="chev" />
@@ -5249,14 +5248,7 @@ function doFinishWorkout({ end: endAt, auto, kcal } = {}) {
   const w = buildCompletedWorkout(A, {
     end: past ? backfillEnd(A) : autoEnd || (tappedAt ? sessionEnd(A, tappedAt) : sessionEnd(A)),
     prs,
-    snapshotFor: e => {
-      const ex = EXIDX[e.id]
-      if (!ex) return null
-      // A catalogue exercise keeps its weights too: the bot (api/telegram-notifications.mjs) has no exercise library to
-      // look them up in. `mv` says which muscle model they are in: without it they read as the one before 1.4.5.
-      const snapshot = exerciseMuscleSnapshot(ex)
-      return isCustomEx(ex) ? snapshot : (snapshot.muscleWeights ? { mv: snapshot.mv, muscleWeights: snapshot.muscleWeights } : null)
-    },
+    snapshotFor: e => isCustomEx(EXIDX[e.id]) ? exerciseMuscleSnapshot(EXIDX[e.id]) : cardSnapshot(EXIDX[e.id]),
     brandFor: id => (isGymSplit(st, id) ? brandAt(st, id, A.gym?.id) : ''),
     tz: deviceZone(),
     nameFor: ids => deriveSessionName(ids.map(id => (st.routines || []).find(r => r && r.id === id)?.name).filter(Boolean)),

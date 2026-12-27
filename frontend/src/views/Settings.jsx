@@ -48,7 +48,7 @@ import { bandsOf } from '../lib/bands.js'
 import { sampleCue } from '../lib/spoken-cues.js'
 import { muscleTargetsSheet } from '../components/WeeklySets.jsx'
 import { aboutYouSheet } from '../components/StrengthLevel.jsx'
-import { api, webauthnOK, passkeyRegister, passkeyError } from '../lib/api.js'
+import { api, webauthnOK, passkeyRegister, passkeyError, IS_ANDROID } from '../lib/api.js'
 import { pushSupported, enablePush, disablePush, sendTestPush, syncPushSubscription } from '../lib/push.js'
 import { wakeLockSupported } from '../lib/wakelock.js'
 import { t, tn, LANGS, EXERCISE_NAME_LANGS, baseLang, dateLocale } from '../lib/i18n.js'
@@ -72,18 +72,16 @@ import { hasPrize } from '../lib/prizes.js'
 import { openWhatsNew } from '../components/WhatsNew.jsx'
 import { BUILTIN_PX } from '../lib/anim-quality.js'
 import { getChannel, gymReminderBuilt } from '../lib/channel.js'
-import { toggleKbDebug, startKbDebug } from '../lib/kb-debug.js'
+import { bugReportUrl, environmentOf } from '../lib/bug-report.js'
 import { forgetCoach } from '../lib/coach-api.js'
 import { coachAvailable } from '../lib/coach.js'
 import { REST_MAX, REST_PAUSE_MIN, REST_PAUSE_MAX, fmtRest, fmtDuration } from '../lib/duration.js'
 import { starterPlanSheet, confirmSheet, importFromApp, importFromHevy, equipmentProfileSheet, plateInventorySheet, dumbbellInventorySheet, barDefaultsSheet, menuSheet } from '../sheets.jsx'
 import Icon from '../components/Icon.jsx'
-import { APP_NAME, SOURCE_URL } from '../lib/brand.js'
 import { durationSheet } from '../components/DurationWheel.jsx'
 import { showsConnection, showsLocalLine } from '../components/SyncBanner.jsx'
 import BackupFolderRow, { useBackupFolder, autoBackupSubtitle } from '../components/BackupFolderRow.jsx'
 import AppIconRow from '../components/AppIconRow.jsx'
-import TrainerSettings from '../components/TrainerSettings.jsx'
 import { AnimationQualityRow } from '../components/Animations.jsx'
 import { ServerSyncSection, KeptChangesRows, leaveServer, connectServer, passkeySignIn } from '../components/ServerSync.jsx'
 import { passwordOn, PasswordRow, openPasswordSignIn, openPasswordRegister } from '../components/PasswordAuth.jsx'
@@ -131,6 +129,7 @@ import NetworkLogPage, { NetworkLogRow } from './NetworkLog.jsx'
 import ReminderSounds from '../components/ReminderSounds.jsx'
 import DisplayRows from '../components/DisplayRows.jsx'
 
+import { AboutPage, AccountRows, TelegramMessages, TrainerSettings } from '../fork/settings.jsx'
 /* Settings (v1.3.11). The root is one screen: an account card, a row per page under four headings
    (/settings/<page>), and a search over every row. Rare things live one level further down
    (Workout → Fine-tuning). The rows and their rules are the ones the single long page had; only
@@ -169,12 +168,21 @@ const shortWeekday = day => {
   try { return new Intl.DateTimeFormat(dateLocale(), { weekday: 'short' }).format(new Date(2024, 0, day === 0 ? 7 : 1)) } catch { return day === 0 ? 'Sun' : 'Mon' }
 }
 
+// Running as an installed app (home-screen web app or the phone app): no install tip then.
+const standalone = () => {
+  try { return !!(window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone === true) } catch { return false }
+}
+
+// Apple devices, the iPad included (it says Macintosh): the install tip's Safari wording. Read here
+// rather than from lib/api.js, whose test mocks across the Settings suites only carry IS_ANDROID.
+const APPLE_UA = typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent)
+
 export default function Settings({ page = null, find = null, via = null, entryKey = null }) {
   const nav = useNavigate()
   const S = useStore(s => s.S)
   const user = useStore(s => s.user)
+  const telegram = useStore(s => s.telegram?.status === 'ready')
   const sync = useStore(s => s.sync)
-  const telegramAuth = useStore(s => s.telegram?.status === 'ready')
   const coachLocal = useStore(s => s.coachLocal)
   // Name-and-password sign-in, where the instance offers it (#118).
   const config = useStore(s => s.config)
@@ -186,14 +194,13 @@ export default function Settings({ page = null, find = null, via = null, entryKe
   const lang = effectiveLang(S, config)
   // This profile's passkeys and the code for another device (#95). A change to them is read back
   // here and by the password row, whose "Remove" depends on there being a passkey.
-  // On a paired phone only the code for another device uses it (#551). Telegram accounts have no passkeys.
-  const passkeys = usePasskeys(!!user && !DEMO && !telegramAuth && (page === 'account'))
+  // On a paired phone only the code for another device uses it (#551).
+  const passkeys = usePasskeys(!!user && !DEMO && (page === 'account'))
   const [credsV, setCredsV] = useState(0)
   const credsChanged = () => { passkeys.load(); setCredsV(v => v + 1) }
   const { update, importConflict, importBackup, setUnit, resetEverything: resetAll, setUser, pullState, pushState, resetDemo } = useStore()
   const toast = useUI(s => s.toast)
   const fileRef = useRef(null)
-  const versionTaps = useRef({ n: 0, at: 0 })   // seven quick taps on the version: keyboard diagnostics (lib/kb-debug.js)
   const importRef = useRef(null)
   const body = useRef(null)
   const wakeOK = wakeLockSupported()
@@ -374,7 +381,7 @@ export default function Settings({ page = null, find = null, via = null, entryKe
   // and the copy it exports is the one that has not reached the server.
   const doExport = async () => {
     const json = JSON.stringify(useStore.getState().S, null, 2)
-    const name = 'zhimolost-backup-' + todayISO() + '.json'
+    const name = 'opengym-backup-' + todayISO() + '.json'
     // WKWebView can't download blob URLs — the native build hands the file to the share sheet.
     if (MOBILE) {
       try { await shareExport(json, name); toast(t('Backup exported')) } catch (e) { /* share sheet dismissed */ }
@@ -394,7 +401,7 @@ export default function Settings({ page = null, find = null, via = null, entryKe
     let out
     try { out = await exportBackupZip(st.S, { fetchOne: signedIn ? fetchToStore : null }) }
     catch { toast(t('Something went wrong')); return }
-    const name = 'zhimolost-backup-' + todayISO() + '.zip'
+    const name = 'opengym-backup-' + todayISO() + '.zip'
     if (out.missing) toast(tn('{0} file could not be included', '{0} files could not be included', out.missing))
     if (MOBILE) {
       try { await shareExportBlob(out.blob, name); if (!out.missing) toast(t('Backup exported')) } catch (e) { /* share sheet dismissed */ }
@@ -477,12 +484,13 @@ export default function Settings({ page = null, find = null, via = null, entryKe
   const nfcOK = useNfcSupported()
   const canVibrate = vibrateSupported()
   const ctx = {
-    user, telegram: telegramAuth, mobile: MOBILE, offline, android, ios: MOBILE && ios, appIcons: MOBILE && !!platformNow(), demo: DEMO, wakeOK, hasMedia, pwOn, webauthn: webauthnOK(),
+    telegram, user, mobile: MOBILE, offline, android, ios: MOBILE && ios, appIcons: MOBILE && !!platformNow(), demo: DEMO, wakeOK, hasMedia, pwOn, webauthn: webauthnOK(),
     sound: !!S.sound, playOnSilent: playOnSilentSupported(), canVibrate, vibrate: S.vibrate !== false,
     recordHints: recordHintsOn(S), effortScale: effortOf(S) !== 'none',
     profiles: (S.equipProfiles || []).length > 0, nameLang: EXERCISE_NAME_LANGS.includes(baseLang(lang)),
     pushOK: !MOBILE && pushSupported(), reminderOn: !!S.reminder?.on, nudge: !!S.reminder?.nudge,
     nfc: nfcOK, gymReminder,
+    autoBackup: !!S.autoBackup, synced: !!sync, installTip: !MOBILE && !standalone(), androidWeb: IS_ANDROID, desktopWeb: !IS_ANDROID && !APPLE_UA,
     integrations: config?.integrations?.providers || [],
     trainers: !!config?.trainers?.on,
     apiTokens: !!config?.api_tokens,
@@ -933,7 +941,8 @@ export default function Settings({ page = null, find = null, via = null, entryKe
     },
 
     reminders: () => <>
-      <NotificationsCard S={S} update={update} toast={toast} telegramAuth={telegramAuth} user={user} />
+      {telegram && <TelegramMessages user={user} />}
+      <NotificationsCard S={S} update={update} toast={toast} />
       {MOBILE && gymReminder && <Section footer={t('A nudge when you walk into your gym.')}>
         <Row icon="mapPin" iconTint="var(--green)" title={t('Gym reminder')} value={gymOn ? t('On') : t('Off')} accessory="chevron" onClick={() => nav('/settings/gym')} />
       </Section>}
@@ -1168,6 +1177,10 @@ export default function Settings({ page = null, find = null, via = null, entryKe
           value={activeSeasonTitle(S)} accessory="chevron" onClick={() => open('themes')} />
       </Section>}
       <Section title={t('On Home')}>
+        {/* The gym check-in's own switch moved to Settings → Modules (1.4.4, lib/modules.js). */}
+        {/* NFC stickers (components/Nfc.jsx): only where the phone or the browser can write one. */}
+        {nfcOK && on('checkin') && <Row icon="nfc" iconTint="var(--blue)" title={t('Set up an NFC sticker')}
+          subtitle={t('Tap it at the gym to start your workout or show your code.')} accessory="chevron" onClick={nfcStickerSheet} />}
         {/* Siri & Shortcuts / Assistant (components/VoiceShortcuts.jsx): the phone app only. */}
         {MOBILE && platformNow() && <Row icon="chat" iconTint="var(--purple)" title={voiceRowTitle()}
           subtitle={platformNow() === 'android' ? t('Start a workout or log your weight from the app icon.') : t('Start a workout or log your weight by voice.')} accessory="chevron" onClick={voiceShortcutsSheet} />}
@@ -1304,32 +1317,45 @@ export default function Settings({ page = null, find = null, via = null, entryKe
         onChange={ev => { const f = ev.target.files[0]; if (f) importFromApp(f); ev.target.value = '' }} />
     </>,
 
-    about: () => <>
-      {/* The server updates this Mini App. Never send its users to an upstream APK or PWA installer. */}
-      <Section>
+    about: () => telegram ? <AboutPage /> : <>
+      {/* Updates. On Android the row is always there: it checks on demand and installs when a
+          release is newer (checksum verified, see onUpdateRowClick). On the web the app updates
+          with its server, so the row points at the APK for the phone instead. iOS and the Google
+          Play build are updated by their store. */}
+      <Section footer={MOBILE ? (selfUpdate ? t('Releases are checked on GitHub. The download is verified against its checksum before the installer opens.') : offline ? t('openGym Offline never checks for updates, it can’t. New versions come from wherever you got this one.') : fdroid ? t('F-Droid installs the updates for this build.') : null) : t('The web app updates together with your server. The Android app installs its own updates from here.')}>
+        {/* The sideloaded APK comes in three kinds that differ only in the animations built in
+            (lib/apk-variant.js): which one this is, so nobody has to guess from the file size. */}
         <Row icon="info" iconTint="var(--grey)" title={t('Version')} value={'v' + __APP_VERSION__}
-          onClick={() => {
-            const k = versionTaps.current, now = Date.now()
-            k.n = now - k.at < 1500 ? k.n + 1 : 1; k.at = now
-            if (k.n < 7) return
-            k.n = 0
-            const on = toggleKbDebug()
-            startKbDebug()
-            toast(on ? 'Диагностика клавиатуры включена' : 'Диагностика клавиатуры выключена')
-          }}
           subtitle={MOBILE && selfUpdate ? t('{0} APK, animations at {1} px', VARIANT_NAMES[APK_VARIANT], BUILTIN_PX) : offline ? t('openGym Offline, no internet permission') : undefined} />
-        {MOBILE && selfUpdate && <Row icon="download" iconTint="var(--green)"
+        {MOBILE
+          ? selfUpdate && <Row icon="download" iconTint="var(--green)"
               title={updateInfo?.hasUpdate ? t('Update to openGym v{0}', updateInfo.latestVersion) : t('Check for updates')}
               subtitle={checking ? t('Checking…') : t('You have v{0}', __APP_VERSION__)}
               accessory="chevron"
-              onClick={() => (updateInfo?.hasUpdate ? onUpdateRowClick() : checkNow())} />}
+              onClick={() => (updateInfo?.hasUpdate ? onUpdateRowClick() : checkNow())} />
+          : <Row icon="download" iconTint="var(--green)" title={t('Get the Android app')}
+              subtitle={t('Download the APK from opengym.ch')} accessory="chevron"
+              onClick={() => window.open('https://opengym.ch/#download', '_blank', 'noopener')} />}
       </Section>
       {/* The notes the app showed once after this update (components/WhatsNew.jsx), to read again. */}
       <Section>
         <Row icon="sparkles" iconTint="var(--orange)" title={t('What’s new in this version')} accessory="chevron"
           onClick={() => openWhatsNew()} />
       </Section>
-      {/* Upstream's "Report a problem" (GitHub's bug form) is not here: that project does not ship this app (fork). */}
+      {/* Report a problem (#1482): GitHub's bug form with the version and the device filled in
+          (lib/bug-report.js). Only a link: the app sends nothing, and nothing from the profile. */}
+      <Section footer={t('Opens the bug form on GitHub with your app version and device filled in. The app sends nothing itself.')}>
+        <Row icon="flag" iconTint="var(--red)" title={t('Report a problem')} accessory="chevron"
+          onClick={() => window.open(bugReportUrl({
+            version: __APP_VERSION__ + (MOBILE ? (ios ? ' (iPhone app)' : play ? ' (Google Play)' : fdroid ? ' (F-Droid)' : selfUpdate ? ' (APK)' : ' (Android app)') : ' (web app)'),
+            environment: environmentOf(typeof navigator !== 'undefined' ? navigator.userAgent : '', { app: MOBILE }),
+          }), '_blank', 'noopener')} />
+      </Section>
+      {/* The F-Droid build has no Wear OS link (it would need Google Play services, which F-Droid
+          leaves out): said here rather than having a watch that silently never connects. */}
+      {fdroid && <Section footer={t('Wear OS watches talk to the phone through Google Play services, which F-Droid apps leave out. The APK from opengym.ch and the Google Play app have the watch link.')}>
+        <Row icon="watch" iconTint="var(--grey)" title={t('Wear OS watch')} value={t('Not in this build')} />
+      </Section>}
       {/* What this copy of the app sent where since it started (lib/net-log.js), phone app only. */}
       {MOBILE && <Section>
         <NetworkLogRow />
@@ -1347,13 +1373,39 @@ export default function Settings({ page = null, find = null, via = null, entryKe
             onClick={() => (useStore.getState().S.active ? toast(t('Finish your workout first, then the tour is all yours.')) : startTour(null, f))} />
         })}
       </Section>
+      {/* Support: the project's own donation pages, and on the iPhone a straight line to writing a
+          review. Plain links, no pop-up asking for anything (App Store 5.6.1). The Google Play build
+          shows only its rating link: Play's payments policy wants Play billing for anything paid
+          inside an app, donations to a project that isn't a registered charity included, so the
+          coffee links stay on the APK, the iPhone and the web (docs/APP_STORES.md). */}
+      <Section title={t('Support openGym')} footer={play ? undefined : t('openGym is free: no ads, no subscriptions, no tracking. A coffee keeps it that way.')}>
+        {MOBILE && ios && <Row icon="star" iconTint="var(--orange)" title={t('Rate openGym on the App Store')} accessory="chevron"
+          onClick={() => window.open('https://apps.apple.com/app/id6822275400?action=write-review', '_blank', 'noopener')} />}
+        {play && <Row icon="star" iconTint="var(--orange)" title={t('Rate openGym on Google Play')} accessory="chevron"
+          onClick={() => window.open('https://play.google.com/store/apps/details?id=ch.duartesantos.opengym', '_blank', 'noopener')} />}
+        {!play && <>
+          <Row icon="heart" iconTint="var(--pink)" title={t('Buy me a coffee')} subtitle="Buy Me a Coffee" accessory="chevron"
+            onClick={() => window.open('https://buymeacoffee.com/duartesantos', '_blank', 'noopener')} />
+          <Row icon="heart" iconTint="var(--blue)" title="Ko-fi" accessory="chevron"
+            onClick={() => window.open('https://ko-fi.com/opengym', '_blank', 'noopener')} />
+          <Row icon="heart" iconTint="var(--purple)" title="GitHub Sponsors" accessory="chevron"
+            onClick={() => window.open('https://github.com/sponsors/DuarteSantos8', '_blank', 'noopener')} />
+        </>}
+      </Section>
+      {/* "Add to Home screen": not inside the phone app, and not once it is installed. Safari's
+          Share menu only on Apple (an iPad says Macintosh too); Windows and Linux get Chrome's
+          install icon instead of an iPhone tip. */}
+      {!MOBILE && !standalone() && <Section title={t('Tip')}>
+        <Row icon="share" iconTint="var(--blue)"
+          title={IS_ANDROID ? t('In Chrome: ⋮ menu → Add to Home screen') : APPLE_UA ? t('In Safari: Share → Add to Home Screen') : t('In Chrome or Edge: the install icon in the address bar')}
+          subtitle={t('to install openGym as a full-screen app.') + ' ' + (user ? t('Your data syncs with your profile. Sign in anywhere and it’s there.') : t('Guest data stays on this device, so export a backup now and then!'))} />
+      </Section>}
       {/* The version, where the support template tells people to look for it. On the phone
           build there is no address bar and no about box, so without this there is no way to tell
           which build you are running, or whether an update actually installed. */}
       <div className="dim small sp-version">
-        {APP_NAME} v{__APP_VERSION__} · {t('free & open source (AGPL v3)')}<br />
-        <a href={SOURCE_URL} target="_blank" rel="noopener"><span>{t('Source code')}</span></a><br />
-        Сервис создан на основе openGym.<br />
+        openGym v{__APP_VERSION__} · {t('free & open source (AGPL v3)')}<br />
+        <a href="https://github.com/DuarteSantos8/openGym" target="_blank" rel="noopener"><span>{t('Source code')}</span></a><br />
         {/* Attribution the media licence asks for word for word (agreement §8c), so it is not translated.
             The spans keep each link's words above its neighbours' 44 px tap targets (index.css). */}
         Exercise media © Aliaksandr Makatserchyk, <a href="https://gymvisual.com/" target="_blank" rel="noopener"><span>Gym visual</span></a>, gymvisual.com.
@@ -1381,8 +1433,8 @@ export default function Settings({ page = null, find = null, via = null, entryKe
 
       {/* account (demo and mobile builds have nothing to sign in to) */}
       {/* A local-only phone has no account to hand another device a code for (#551). */}
-      {/* Telegram accounts have none of the rows below; their section is there for an admin, or for what the server offers. */}
-      {!(MOBILE && user) && (!telegramAuth || user?.admin || community || pageVisible('trainer', ctx)) && <Section title={MOBILE ? t('Your data') : DEMO ? t('Demo') : t('Account')}
+      {telegram && <AccountRows user={user} community={community} />}
+      {!(MOBILE && user) && !telegram && <Section title={MOBILE ? t('Your data') : DEMO ? t('Demo') : t('Account')}
         footer={MOBILE ? (offline ? t('This is openGym Offline: Android doesn’t even let it on the internet. Want sync? The normal openGym app can do that, next to this one.') : t('Signing in on your computer too needs your own server. Connect this phone to it, and Add another device then gives the computer a code.')) : null}>
         {MOBILE ? <>
           <Row icon="lock" iconTint="var(--acc)" title={t('All data stays on this phone')} subtitle={t('No account, no cloud. Back it up anytime in Data & backup.')} />
@@ -1401,17 +1453,15 @@ export default function Settings({ page = null, find = null, via = null, entryKe
           {user.admin && <Row icon="crown" iconTint="var(--indigo)" title={t('Admin dashboard')} accessory="chevron" onClick={() => nav('/admin')} />}
           {pageVisible('trainer', ctx) && <Row icon="personCircle" iconTint="var(--acc)" title={t('Trainer & gym')} subtitle={t('Who sees what of your training')} accessory="chevron" onClick={() => nav('/settings/trainer')} />}
           {pageVisible('trainer', ctx) && showsDashboard(config) && <Row icon="clipboard" iconTint="var(--orange)" title={t('Trainer dashboard')} subtitle={t('The people you train, and how they are doing')} accessory="chevron" onClick={() => nav('/trainer')} />}
-          {!telegramAuth && <>
-            <PasskeysRow state={passkeys.st} changed={credsChanged} />
-            <OidcRow state={passkeys.st} changed={credsChanged} />
-            <DeviceLinkRow state={passkeys.st} />
-            <Row icon="qr" iconTint="var(--blue)" title={t('Pair the mobile app')} subtitle={t('Connect the openGym app on your phone to this account.')} accessory="chevron"
-              onClick={() => useUI.getState().openSheet(close => <PairSheet close={close} />)} />
-            {pwOn && <PasswordRow version={credsV} />}
-            <Row icon="signOut" iconTint="var(--red)" title={t('Sign out')} danger onClick={signOutHere} />
-            <Row icon="shield" iconTint="var(--red)" title={t('Sign out everywhere')} subtitle={t('Ends this profile’s sessions on all your devices.')} danger onClick={signOutEverywhere} />
-            <AccountIdRow id={user.id} />
-          </>}
+          <PasskeysRow state={passkeys.st} changed={credsChanged} />
+          <OidcRow state={passkeys.st} changed={credsChanged} />
+          <DeviceLinkRow state={passkeys.st} />
+          <Row icon="qr" iconTint="var(--blue)" title={t('Pair the mobile app')} subtitle={t('Connect the openGym app on your phone to this account.')} accessory="chevron"
+            onClick={() => useUI.getState().openSheet(close => <PairSheet close={close} />)} />
+          {pwOn && <PasswordRow version={credsV} />}
+          <Row icon="signOut" iconTint="var(--red)" title={t('Sign out')} danger onClick={signOutHere} />
+          <Row icon="shield" iconTint="var(--red)" title={t('Sign out everywhere')} subtitle={t('Ends this profile’s sessions on all your devices.')} danger onClick={signOutEverywhere} />
+          <AccountIdRow id={user.id} />
         </> : webauthnOK() ? <>
           <Row icon="plusCircle" iconTint="var(--acc)" title={t('Create passkey profile')} subtitle={t('Keeps your data safe and separate per person.')} accessory="chevron" onClick={registerHere} />
           <Row icon="fingerprint" iconTint="var(--blue)" title={t('Sign in with passkey')} accessory="chevron" onClick={passkeySignIn} />
@@ -1488,7 +1538,6 @@ function SettingsRoot({ ctx, preview, open, user, sync, home, go, entryKey }) {
   // it the admin dashboard has no Coach card to land on.
   const config = useStore(s => s.config)
   const adminCoach = !MOBILE && !DEMO && !!user?.admin && coachAvailable(config, user) && (!ctx.mod || ctx.mod('coach'))
-  const telegramAuth = useStore(s => s.telegram?.status === 'ready')
   return <div className="narrow">
     <div className="sp-nav">
       <button className="sp-back" data-back="/home" onClick={home} aria-label={t('Home')}><Icon name="chevronLeft" /><span>{t('Home')}</span></button>
@@ -1512,8 +1561,7 @@ function SettingsRoot({ ctx, preview, open, user, sync, home, go, entryKey }) {
           <Icon name="chevronRight" className="lrow-c" />
         </button>
       </Section>
-      {/* Trainer mode (TG14): the role, the cabinet and "my trainer". Telegram profiles only. */}
-      {telegramAuth && !DEMO && user && <TrainerSettings />}
+      {ctx.telegram && <TrainerSettings />}
       {ROOT_GROUPS.map(g => ({ ...g, ids: g.ids.filter(id => onRoot(id, ctx)) })).filter(g => g.ids.length).map(g => (
         <Section key={g.ids[0]} title={g.title && t(g.title)}>
           {g.ids.map(id => <Row key={id} icon={PAGES[id].icon} iconTint={PAGES[id].tint} title={t(PAGES[id].title)}
@@ -1524,13 +1572,12 @@ function SettingsRoot({ ctx, preview, open, user, sync, home, go, entryKey }) {
           {g.title === 'Connections' && adminCoach && <Row icon={PAGES.coach.icon} iconTint={PAGES.coach.tint} title={t(PAGES.coach.title)}
             value={t('Admin')} accessory="chevron" onClick={() => nav('/admin', { state: { section: 'coach' } })} className="sp-root-row" />}
           {/* Claude, ChatGPT or Gemini on the plan people already pay for, with openGym as their
-              connector (views/Assistants.jsx). Everywhere but the offline build and the demo. Fork: not in
-              Telegram either, whose server has no API tokens for a connector to sign in with. */}
-          {g.title === 'Connections' && !DEMO && !ctx.offline && !telegramAuth && <Row icon="chat" iconTint="var(--acc)" title={t('Use your subscription')}
+              connector (views/Assistants.jsx). Everywhere but the offline build and the demo. */}
+          {g.title === 'Connections' && !DEMO && !ctx.offline && !ctx.telegram && <Row icon="chat" iconTint="var(--acc)" title={t('Use your subscription')}
             accessory="chevron" onClick={() => nav('/assistants')} className="sp-root-row" />}
         </Section>
       ))}
-      <div className="dim small sp-version">{APP_NAME} v{__APP_VERSION__}</div>
+      <div className="dim small sp-version">openGym v{__APP_VERSION__}</div>
     </>}
   </div>
 }
@@ -1697,69 +1744,9 @@ function effortHelpSheet() {
   </>)
 }
 
-function NotificationsCard({ S, update, toast, telegramAuth, user }) {
-  return <>
-    {telegramAuth && <TelegramMessagesCard user={user} toast={toast} />}
-    {MOBILE ? <MobileReminderCard S={S} update={update} toast={toast} /> : <PushCard S={S} update={update} toast={toast} />}
-  </>
-}
-
-function TelegramMessagesCard({ user, toast }) {
-  const [prefs, setPrefs] = useState({ workoutUpdates: false, weeklySummary: false })
-  const [busy, setBusy] = useState(true)
-  const [unavailable, setUnavailable] = useState(false)
-
-  useEffect(() => {
-    let gone = false
-    api('/api/telegram/notifications', { headers: { 'X-OpenGym-User': user.id } })
-      .then(async result => {
-        let current = result.preferences
-        if (current.timezone !== localTZ()) {
-          try {
-            const saved = await api('/api/telegram/notifications', {
-              method: 'PUT', headers: { 'X-OpenGym-User': user.id },
-              body: JSON.stringify({ ...current, timezone: localTZ() }),
-            })
-            current = saved.preferences
-          } catch { /* Keep the saved timezone; a later settings save can update it. */ }
-        }
-        if (!gone) { setPrefs(current); setUnavailable(false) }
-      })
-      .catch(() => { if (!gone) setUnavailable(true) })
-      .finally(() => { if (!gone) setBusy(false) })
-    return () => { gone = true }
-  }, [user.id])
-
-  const setPreference = async (key, value) => {
-    const next = { ...prefs, [key]: value, timezone: localTZ() }
-    setBusy(true)
-    try {
-      const result = await api('/api/telegram/notifications', {
-        method: 'PUT', headers: { 'X-OpenGym-User': user.id }, body: JSON.stringify(next),
-      })
-      setPrefs(result.preferences)
-      setUnavailable(false)
-    } catch {
-      toast(t('Could not change notification settings'))
-    } finally { setBusy(false) }
-  }
-
-  return <Section title={t('Telegram bot messages')} footer={unavailable
-    ? t('Telegram bot notifications are unavailable on this server.')
-    : t('The weekly recap arrives on Monday morning in your local timezone.')}>
-    <Row icon="chat" iconTint="var(--blue)" title={t('Open the bot chat and press Start first')}
-      subtitle={<a href="https://t.me/Gym_statsbot">{t('Open the bot chat')}</a>} />
-    <Row icon="dumbbell" iconTint="var(--orange)" title={t('Workout updates')}
-      subtitle={t('A short summary after a newly saved workout.')}>
-      <Switch checked={!!prefs.workoutUpdates} disabled={busy || unavailable}
-        onChange={value => setPreference('workoutUpdates', value)} />
-    </Row>
-    <Row icon="chartLine" iconTint="var(--green)" title={t('Weekly progress recap')}
-      subtitle={t('Workouts, working sets, volume and trained muscle groups.')}>
-      <Switch checked={!!prefs.weeklySummary} disabled={busy || unavailable}
-        onChange={value => setPreference('weeklySummary', value)} />
-    </Row>
-  </Section>
+function NotificationsCard({ S, update, toast }) {
+  if (MOBILE) return <MobileReminderCard S={S} update={update} toast={toast} />
+  return <PushCard S={S} update={update} toast={toast} />
 }
 
 // Mobile build: the reminder is a native local notification scheduled on planned weekdays —

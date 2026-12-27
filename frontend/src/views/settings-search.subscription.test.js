@@ -14,7 +14,4 @@ describe('settings search finds Use your subscription', () => {
     expect(searchSettings('subscription', { offline: true }).some(h => h.route)).toBe(false)
     expect(searchSettings('subscription', { demo: true }).some(h => h.route)).toBe(false)
   })
-  it('not in Telegram (the fork: a Telegram-only server has no API tokens for a connector)', () => {
-    expect(searchSettings('subscription', { telegram: true }).some(h => h.route)).toBe(false)
-  })
 })

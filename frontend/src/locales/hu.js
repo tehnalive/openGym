@@ -3146,7 +3146,6 @@ export default {
   '{0} programme': '{0} program',
   '{0} programmes': '{0} program',
   'Try the Halloween app icon': 'Próbáld ki a halloweeni alkalmazásikont',
-  'Written by the trainer': 'Az edző rögzítette',
   // --- workout: a likely typo asked about at the tick ---
   'Is that right?': 'Biztosan jó?',
   'Weight: {0} is more than twice your heaviest, {1}.': 'Súly: {0} több mint kétszerese a csúcsodnak, {1}.',

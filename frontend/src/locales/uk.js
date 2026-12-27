@@ -3140,7 +3140,6 @@ export default {
   '{0} programme': '{0} цикл',
   '{0} programmes': { one: '{0} цикл', few: '{0} цикли', many: '{0} циклів' },
   'Try the Halloween app icon': 'Спробуй гелловінський значок застосунку',
-  'Written by the trainer': 'Записав тренер',
   // --- workout: a likely typo asked about at the tick ---
   'Is that right?': 'Усе правильно?',
   'Weight: {0} is more than twice your heaviest, {1}.': 'Вага: {0}, це більш ніж удвічі більше за ваш рекорд, {1}.',

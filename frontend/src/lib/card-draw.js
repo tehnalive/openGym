@@ -4,7 +4,6 @@
 // lib/share-image.js gets the picture out of the app. No exercise picture or clip is ever drawn
 // on a card (the licence keeps those inside the app, NOTICE.md).
 
-import { APP_NAME } from './brand.js'
 import { inkIn } from './accent.js'
 
 // 9:16 for Stories and Reels, 1:1 for a feed or a chat.
@@ -106,7 +105,8 @@ export function brandNeedsBadge(bg) {
 }
 
 /**
- * The footer every card ends with: the mark and the product's name. `y` is the text's baseline.
+ * The footer every card ends with: the official lockup (brand-green mark, "open" plus "Gym" in
+ * brand green, as in assets/logo) and the site at the other end. `y` is the text's baseline.
  * Drawn left to right whatever the language: it is a logo, and a logo does not mirror.
  */
 // `badge`: the lockup on its dark badge whatever the paper, for a card that has no paper of its
@@ -117,13 +117,13 @@ export function drawBrand(ctx, { x, y, width, colors, family, size = 40, badge: 
   const markH = size * 1.07
   const gap = size * 0.2
   const badge = forceBadge || !colors.bg || brandNeedsBadge(colors.bg)
-  // Fork: the footer carries the fork's name in the accent (docs/telegram/FORK_PATCHES.md), not
-  // openGym and its site. On the dark badge both are the brand green, which always reads there.
-  const ink = badge ? BRAND.green : colors.accText || colors.acc
+  const onDark = badge || !colors.light
   ctx.direction = 'ltr'
   ctx.textAlign = 'left'
-  ctx.font = `800 ${size}px ${family}`
-  const lockW = markH * MARK_ASPECT + gap + ctx.measureText(APP_NAME).width
+  ctx.font = `700 ${size}px ${family}`
+  if ('letterSpacing' in ctx) ctx.letterSpacing = `${(-size * 0.036).toFixed(2)}px`
+  const textW = ctx.measureText('openGym').width
+  const lockW = markH * MARK_ASPECT + gap + textW
   let lx = x
   if (badge) {
     const padX = size * 0.5, padY = size * 0.28
@@ -132,9 +132,19 @@ export function drawBrand(ctx, { x, y, width, colors, family, size = 40, badge: 
     ctx.fill()
     lx = x + padX
   }
-  drawMark(ctx, lx, y - size * 0.36, markH, ink)
-  ctx.fillStyle = ink
-  ctx.fillText(APP_NAME, lx + markH * MARK_ASPECT + gap, y)
+  drawMark(ctx, lx, y - size * 0.36, markH, BRAND.green)
+  let tx = lx + markH * MARK_ASPECT + gap
+  ctx.fillStyle = onDark ? BRAND.light : BRAND.dark
+  ctx.fillText('open', tx, y)
+  tx += ctx.measureText('open').width
+  ctx.fillStyle = BRAND.green
+  ctx.fillText('Gym', tx, y)
+  if ('letterSpacing' in ctx) ctx.letterSpacing = '0px'
+  ctx.font = `600 ${Math.round(size * 0.72)}px ${family}`
+  ctx.fillStyle = colors.label2
+  ctx.textAlign = 'right'
+  ctx.fillText(SITE, x + width, y)
+  ctx.textAlign = 'left'
 }
 
 /** The box the lockup's badge covers for a baseline at `y` and type `size` (as drawBrand draws
@@ -142,7 +152,7 @@ export function drawBrand(ctx, { x, y, width, colors, family, size = 40, badge: 
 export function brandBadgeBox(x, y, size = 40) {
   const markH = size * 1.07, padY = size * 0.28
   const top = y - size * 0.36 - markH / 2 - padY
-  return { x, y: top, w: markH * MARK_ASPECT + size * 0.2 + size * 5.6 + size, h: markH + padY * 2 }
+  return { x, y: top, w: markH * MARK_ASPECT + size * 0.2 + size * 3.6 + size, h: markH + padY * 2 }
 }
 
 export function roundRect(ctx, x, y, w, h, r) {

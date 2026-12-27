@@ -3222,7 +3222,6 @@ export default {
   '{0} programme': '{0}টি প্রোগ্রাম',
   '{0} programmes': '{0}টি প্রোগ্রাম',
   'Try the Halloween app icon': 'হ্যালোইন অ্যাপ আইকন ব্যবহার করে দেখুন',
-  'Written by the trainer': 'প্রশিক্ষক লিখেছেন',
   // --- workout: a likely typo asked about at the tick ---
   'Is that right?': 'এটি কি ঠিক আছে?',
   'Weight: {0} is more than twice your heaviest, {1}.': 'ওজন: {0} আপনার সবচেয়ে ভারী ওজন {1}-এর দ্বিগুণেরও বেশি।',

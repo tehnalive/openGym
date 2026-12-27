@@ -16,7 +16,6 @@ import { effectiveLang } from './lib/default-lang.js'
 import { setPlayOnSilent, setVibrate, setAlarmBuzzer, setNativeBuzzer } from './lib/sound.js'
 import { setKnownBands } from './lib/bands.js'
 import { buzzAsAlarm } from './lib/rest-alert.js'
-import { api } from './lib/api.js'
 import { setNav, notePath, keyBefore, navToWorkout, nav } from './lib/nav.js'
 import { onGymReminderOpen, readGymConfig, readGymLeft, onGymLeft } from './lib/gym-reminder.js'
 import { startForgotten, keepGoing } from './lib/forgotten-phone.js'
@@ -52,16 +51,12 @@ import { installViewportGuard } from './lib/viewport-guard.js'
 import { installChipDrag } from './lib/hchips.js'
 import { syncPushSubscription } from './lib/push.js'
 import { MOBILE, nativePlatform } from './lib/mobile.js'
-import { isManagedMode, isReadonlyMode, managedInfo, shownLang, leaveManagedMode } from './lib/managed-mode.js'
-import { loadTelegram, prepareTelegram } from './lib/telegram.js'
 import { isOn } from './lib/modules.js'
 import { useTour } from './lib/tour.js'
 import { useTourOffer } from './lib/tour-offer.js'
 import { exitWorkoutEdit, beginWorkout, bwSheet, finishWorkoutNow, confirmSheet } from './sheets.jsx'
-import Icon from './components/Icon.jsx'
-import { showsDashboard } from './lib/trainer-api.js'
+import { BrandMark } from './components/BrandLogo.jsx'
 import TabBar from './components/TabBar.jsx'
-import ManagedBar, { ManagedEnded } from './components/ManagedBar.jsx'
 import { startOrPreview, startPickerSheet } from './components/StartSheets.jsx'
 import ScrollTopButton from './components/ScrollTopButton.jsx'
 import ErrorBoundary from './components/ErrorBoundary.jsx'
@@ -79,16 +74,13 @@ import { useRoutineLinks } from './components/RoutineShare.jsx'
 import Login from './views/Login.jsx'
 import MobileOnboarding from './views/MobileOnboarding.jsx'
 import PermissionSteps from './views/PermissionSteps.jsx'
-import SharedPlanGate from './components/SharedPlan.jsx'
-import TrainerConsentGate from './components/TrainerConsent.jsx'
-import TrainerOfferGate from './components/TrainerOffer.jsx'
-import FirstRunOnboarding, { needsFirstRunOnboarding as needsFirstRun } from './views/FirstRunOnboarding.jsx'
 import Home from './views/Home.jsx'
 import { tintCss } from './lib/streak-icons.js'
 import Plan from './views/Plan.jsx'
 import Workout from './views/Workout.jsx'
 import { lazyView as lazyViewOf } from './components/LazyView.jsx'
 
+import { useForkShell, ForkLayer, TelegramGate } from './fork/shell.jsx'
 // Screens most sessions never open (the Coach, the admin dashboard, photos, measurements, the
 // balance check) are their own chunks rather than part of the code every start parses: ~200 KB
 // of the main bundle. They are fetched once the app is idle after the start (the service worker
@@ -107,10 +99,12 @@ const Assistants = lazyView(() => import('./views/Assistants.jsx'))
 const StructuralBalance = lazyView(() => import('./views/StructuralBalance.jsx'))
 const Tools = lazyView(() => import('./views/Tools.jsx'))
 const Journal = lazyView(() => import('./views/Journal.jsx'))
-// Upstream's trainer dashboard (docs/TRAINERS.md, TRAINERS=on): not the fork's trainer mode (TrainerHome below).
+const ProgressPhotos = lazyView(() => import('./views/ProgressPhotos.jsx'))
+// The trainer dashboard (docs/TRAINERS.md): only for sessions that train someone or lead a gym.
 const Trainer = lazyView(() => import('./views/Trainer.jsx'))
 // The tabs and screens past Home (Stats, History, the Library, Settings, ...) as well: a start
 // only needs Home, and these are fetched right behind it the same way.
+const CheckIn = lazyView(() => import('./views/CheckIn.jsx'))
 const RoutineEdit = lazyView(() => import('./views/RoutineEdit.jsx'))
 const Programmes = lazyView(() => import('./views/Programmes.jsx'))
 const ProgrammeEdit = lazyView(() => import('./views/Programmes.jsx').then(m => ({ default: m.ProgrammeEdit })))
@@ -118,15 +112,6 @@ const Stats = lazyView(() => import('./views/Stats.jsx'))
 const History = lazyView(() => import('./views/History.jsx'))
 const Library = lazyView(() => import('./views/Library.jsx'))
 const Muscles = lazyView(() => import('./views/Muscles.jsx'))
-const TrainerHome = lazyView(() => import('./views/TrainerHome.jsx'))
-const TrainerClient = lazyView(() => import('./views/TrainerClient.jsx'))
-const TrainerManaged = lazyView(() => import('./views/TrainerManaged.jsx'))
-const TrainerTemplates = lazyView(() => import('./views/TrainerTemplates.jsx'))
-const ReadonlyHome = lazyView(() => import('./views/ReadonlyDiary.jsx').then(m => ({ default: m.ReadonlyHome })))
-const ReadonlyHistory = lazyView(() => import('./views/ReadonlyDiary.jsx').then(m => ({ default: m.ReadonlyHistory })))
-const ReadonlyMeasures = lazyView(() => import('./views/ReadonlyDiary.jsx').then(m => ({ default: m.ReadonlyMeasures })))
-const ReadonlyStats = lazyView(() => import('./views/ReadonlyDiary.jsx').then(m => ({ default: m.ReadonlyStats })))
-const ManagedSettings = lazyView(() => import('./views/ManagedSettings.jsx'))
 // The community library of the server (views/Community.jsx): only with LIBRARY=on and the module on.
 const Community = lazyView(() => import('./views/Community.jsx'))
 const SettingsRoute = lazyView(() => import('./views/Settings.jsx').then(m => ({ default: m.SettingsRoute })))
@@ -184,11 +169,8 @@ function Shell() {
   // Store apps: which animation packs this device has, and the one the chosen quality wants for
   // the figure shown (components/Animations.jsx). Nothing on the web.
   useAnimPacksBoot()
-  // A client's diary opened by their trainer (lib/managed-mode.js): the app's own screens, minus everything that
-  // belongs to the account, and a bar saying whose diary it is.
-  const managed = isManagedMode()
-  // Backup to WebDAV (#582): this device's daily copy, when one is set up (lib/webdav-run.js). Never a client's diary.
-  useDailyWebdav(ready && !managed && !DEMO && !offlineBuild())
+  // Backup to WebDAV (#582): this device's daily copy, when one is set up (lib/webdav-run.js).
+  useDailyWebdav(ready && !DEMO && !offlineBuild())
   // A circuit's clock that was running before a reload carries on from where it is now.
   useEffect(() => { if (!ready) return; wireCircuit(); restoreCircuit() }, [ready])
   // Back from "Sign in with OpenRouter" on the admin card (lib/openrouter-signin.js): the code in
@@ -211,11 +193,8 @@ function Shell() {
   }, [user?.admin])
   const isGuest = useStore(s => s.isGuest())
   const needsMobileOnboarding = useStore(s => s.needsMobileOnboarding)
-  const permSteps = useStore(s => s.permSteps)
-  const [firstRunPreview, setFirstRunPreview] = useState(() => import.meta.env.DEV && !DEMO
-    && new URLSearchParams(window.location.search).get('firstRunPreview') === '1')
-  const needsFirstRunOnboarding = useStore(s => !managed && s.ready && !!(s.user || s.isGuest())
-    && !s.needsMobileOnboarding && !s.permSteps && (firstRunPreview || needsFirstRun(s.S, DEMO)))
+  const fork = useForkShell()
+  const permSteps = useStore(s => s.permSteps) || fork.firstRun
   const langV = useLang()   // re-renders the whole shell when the language (pack) changes
   useEffect(() => { setNav(navigate) }, [navigate])
   // Android: Settings → Screen orientation (#821), this device's own choice.
@@ -269,9 +248,7 @@ function Shell() {
   // A profile that never picked a language follows the instance default or the browser (#303) —
   // worked out here, on this device, and never written into the synced state (lib/default-lang.js).
   const config = useStore(s => s.config)
-  const dashboard = showsDashboard(config)
-  // A client's diary speaks the trainer's language (the flag from the cabinet), never the client's empty document's.
-  const lang = managed ? shownLang(managedInfo(), effectiveLang(S, config)) : effectiveLang(S, config)
+  const lang = fork.lang || effectiveLang(S, config)
   useEffect(() => { setLang(lang, S.enParens?.[baseLang(lang)] ?? true, S.enOnly?.[baseLang(lang)] === true) }, [lang, S.enParens, S.enOnly])
   // Same shape as the language: a module-level display setting, pushed when it changes (#139).
   // The profile's weight step (Settings → Weight step, lib/weight-step.js) stands in for each lift's
@@ -295,7 +272,7 @@ function Shell() {
   // lib/push.js): a subscription the instance lost is back before the next reminder is due,
   // with nobody having to visit Settings. Web only — the APK has no service worker.
   useEffect(() => {
-    if (MOBILE || !user || !ready || managed) return
+    if (MOBILE || !user || !ready) return
     syncPushSubscription().catch(() => {})
   }, [user?.id, ready])
   // Opened from a device-link QR code (#95): once boot knows who is here, the sheet that redeems
@@ -397,19 +374,16 @@ function Shell() {
   }, [inWorkout])
   // The chat owns the bottom of the screen as well: its composer sits where the tabs would be.
   // The first-launch card has no tabs either: they changed the route behind it.
-  const noTabs = inWorkout || loc.pathname === '/coach' || needsMobileOnboarding || permSteps || needsFirstRunOnboarding
+  const noTabs = inWorkout || loc.pathname === '/coach' || needsMobileOnboarding || permSteps
 
   const authed = user || isGuest
-  // Signed in through Telegram: the only profiles that can have a trainer (TRAINER_MODE.md section 17).
-  const telegramReady = useStore(s => s.telegram?.status === 'ready')
   // The first setup is through (sign-in or "Use on this device", and the phone's permission
   // steps): "Want a 1-minute tour?" once, on a profile with nothing logged yet, or "Finish the
   // tour?" once after one was closed halfway (lib/tour.js). In the first idle moment after the
   // screen settles (lib/tour-offer.js): never over a sheet, a dialog or a workout, never right
   // after a tap, and only once the copy is the account's own.
   const tour = useTour()
-  // Not in a client's diary opened by the trainer, and not before the fork's own first-run welcome is through.
-  const setupDone = authed && ready && !needsMobileOnboarding && !permSteps && !needsFirstRunOnboarding && !isManagedMode()
+  const setupDone = !fork.managed && authed && ready && !needsMobileOnboarding && !permSteps
   // Google Play: the one-time offer of sharper animations, once set up and not mid-workout.
   useAnimOffer(setupDone && !inWorkout)
   // A tapped NFC sticker (components/Nfc.jsx): one that opened the app waits for the setup.
@@ -421,44 +395,18 @@ function Shell() {
   useEffect(() => { if (ready || authed) hideBoot() }, [ready, authed])
   if (!ready && !authed) return (
     <div id="app">
-      <div style={{ paddingTop: '44vh', display: 'flex', justifyContent: 'center', fontSize: 34, color: 'var(--label-3)' }}>
-        <Icon name="dumbbell" />
+      <div style={{ paddingTop: '44vh', display: 'flex', justifyContent: 'center' }}>
+        <BrandMark height={28} />
       </div>
     </div>
   )
 
-  // A Telegram client's diary opened read only: the same shell, and only the screens that read. No Start, Plan,
-  // workout, exercise library or settings route exists here, so nothing can be reached that would write.
-  const readonlyRoutes = l => (
-    <Routes location={l}>
-      <Route path="/home" element={<ReadonlyHome />} />
-      <Route path="/history" element={<ReadonlyHistory />} />
-      <Route path="/measurements" element={<ReadonlyMeasures />} />
-      <Route path="/stats" element={<ReadonlyStats />} />
-      <Route path="*" element={<Navigate to="/home" replace />} />
-    </Routes>
-  )
-  const managedRoutes = l => (
+  const view = l => fork.view(l) || (!authed ? <Login /> : needsMobileOnboarding ? <MobileOnboarding /> : permSteps ? <PermissionSteps /> : (
     <Routes location={l}>
       <Route path="/home" element={<Home />} />
-      <Route path="/plan" element={<Plan />} />
-      <Route path="/plan/r/:id" element={<RoutineEdit />} />
-      <Route path="/workout" element={<Workout />} />
-      <Route path="/stats" element={<Stats />} />
-      <Route path="/history" element={<History />} />
-      <Route path="/muscles" element={<Muscles />} />
-      <Route path="/structural-balance" element={<StructuralBalance />} />
-      <Route path="/measurements" element={<Measurements />} />
-      <Route path="/tools" element={<Tools />} />
-      <Route path="/journal" element={<Journal />} />
-      <Route path="/settings" element={<ManagedSettings />} />
-      {/* No exercise library, Coach, trainer screens or admin here: the client's account is not the trainer's to run. */}
-      <Route path="*" element={<Navigate to="/home" replace />} />
-    </Routes>
-  )
-  const view = l => (!authed ? (managed ? <ManagedEnded /> : <Login />) : managed ? (isReadonlyMode() ? readonlyRoutes(l) : managedRoutes(l)) : needsMobileOnboarding ? <MobileOnboarding /> : permSteps ? <PermissionSteps /> : needsFirstRunOnboarding ? <FirstRunOnboarding onFinish={() => setFirstRunPreview(false)} /> : (
-    <Routes location={l}>
-      <Route path="/home" element={<Home />} />
+      {/* A module switched off (Settings → Modules, lib/modules.js) takes its screens with it: the
+          route falls through to the catch-all redirect below. The data stays where it is. */}
+      {isOn(S, 'checkin') && <Route path="/checkin" element={<CheckIn />} />}
       <Route path="/plan" element={<Plan />} />
       <Route path="/plan/r/:id" element={<RoutineEdit />} />
       <Route path="/plan/programmes" element={<Programmes />} />
@@ -472,14 +420,8 @@ function Shell() {
       <Route path="/structural-balance" element={<StructuralBalance />} />
       <Route path="/tools" element={<Tools />} />
       <Route path="/journal" element={<Journal />} />
-      <Route path="/progress-photos" element={<Navigate to="/stats" replace />} />
+      {isOn(S, 'body') && <Route path="/progress-photos" element={<ProgressPhotos />} />}
       {isOn(S, 'body') && <Route path="/measurements" element={<Measurements />} />}
-      {/* The fork's trainer mode (TG14). Upstream's dashboard answers at the same addresses, further down: only where the
-          server runs with TRAINERS=on (never with TELEGRAM_ONLY), and for someone who trains there. */}
-      {!dashboard && <Route path="/trainer" element={<TrainerHome />} />}
-      {!dashboard && <Route path="/trainer/templates" element={<TrainerTemplates />} />}
-      {!dashboard && <Route path="/trainer/m/:linkId" element={<TrainerManaged />} />}
-      {!dashboard && <Route path="/trainer/:linkId" element={<TrainerClient />} />}
       {/* The MCP connector's consent screen (api/oauth.js): an assistant sent the browser here. */}
       <Route path="/connect/:id" element={<Connect />} />
       {/* Use your subscription: openGym as a connector in Claude, ChatGPT or Gemini (sub-connect-146). */}
@@ -497,12 +439,12 @@ function Shell() {
           none yet): a reload on /admin waits for the answer instead of bouncing to Home. */}
       <Route path="/admin" element={user?.admin ? <Admin /> : ready ? <Navigate to="/home" replace /> : null} />
       {/* The dashboard decides for itself once the config is in, so a deep link survives the boot. */}
-      {user && dashboard && <Route path="/trainer" element={<Trainer />} />}
-      {user && dashboard && <Route path="/trainer/m/:id" element={<Trainer />} />}
+      {user && <Route path="/trainer" element={<Trainer />} />}
+      {user && <Route path="/trainer/m/:id" element={<Trainer />} />}
       <Route path="*" element={<Navigate to="/home" replace />} />
     </Routes>
   ))
-  const showPreview = !!preview && preview !== loc.pathname && authed && !needsMobileOnboarding && !permSteps && !needsFirstRunOnboarding
+  const showPreview = !!preview && preview !== loc.pathname && authed && !needsMobileOnboarding && !permSteps
 
   return (
     <>
@@ -518,13 +460,7 @@ function Shell() {
       {/* Outside #app: the view's fade-in animates a transform, and a fixed element inside it
           would ride along with the page for the length of it. Decides for itself when to show —
           including on the sign-in screen, when the server has just ended the session. */}
-      {managed ? <ManagedBar /> : <SyncBanner />}
-      {/* A plan a friend sent as a link: its preview opens once the app is past sign-in and first-run setup. */}
-      {!managed && <SharedPlanGate blocked={!authed || !!needsMobileOnboarding || !!permSteps || needsFirstRunOnboarding} />}
-      {/* A trainer's invitation (startapp=t_<token>): the consent screen opens at the same moment. */}
-      {!managed && <TrainerConsentGate blocked={!authed || !!needsMobileOnboarding || !!permSteps || needsFirstRunOnboarding} />}
-      {/* A program the trainer handed to this client (TRAINER_MODE.md section 17): offered once the app is past sign-in. */}
-      {!managed && <TrainerOfferGate blocked={!authed || !telegramReady || !!needsMobileOnboarding || !!permSteps || needsFirstRunOnboarding} />}
+      <ForkLayer fork={fork} blocked={!authed || !!needsMobileOnboarding || !!permSteps}><SyncBanner /></ForkLayer>
       {!noTabs && <TabBar onStart={startOrPreview} onPick={startPickerSheet} />}
       {!noTabs && authed && <ScrollTopButton off={loc.pathname === '/workout'} path={loc.pathname} />}
       <RestTimer />
@@ -536,9 +472,9 @@ function Shell() {
       {tour && authed && <Suspense fallback={null}><Tour /></Suspense>}
       {/* Seasonal decoration (lib/seasonal.js): nothing, and nothing loaded, out of season. Never
           over a running workout or the first-launch screens. */}
-      {authed && !needsMobileOnboarding && !permSteps && !needsFirstRunOnboarding && <SeasonalLayer hidden={inWorkout || loc.pathname === '/workout'} />}
+      {authed && !needsMobileOnboarding && !permSteps && <SeasonalLayer hidden={inWorkout || loc.pathname === '/workout'} />}
       {/* Your year in openGym (components/WrappedEntry.jsx): nothing loaded until it is opened. */}
-      {authed && !managed && isOn(S, 'motivation') && <WrappedLayer ready={setupDone} />}
+      {authed && isOn(S, 'motivation') && <WrappedLayer ready={setupDone} />}
     </>
   )
 }
@@ -576,17 +512,8 @@ export const widgetLinkDeps = () => ({ getS: () => useStore.getState().S, nav, n
 
 export default function App() {
   const boot = useStore(s => s.boot)
-  const telegram = useStore(s => s.telegram)
-  const retryTelegram = useStore(s => s.bootTelegram)
   const ready = useStore(s => s.ready)
   useEffect(() => { boot() }, [boot])
-  // A client's diary opened by their trainer: still inside Telegram, so the window's size and safe area follow it
-  // as in the rest of the app; and the diary must still be the trainer's to open (deleted, or another trainer's).
-  useEffect(() => {
-    if (!isManagedMode()) return
-    loadTelegram().then(prepareTelegram).catch(() => { /* a plain browser: nothing to follow */ })
-    api('/api/data/rev').catch(e => { if (e.status === 404) leaveManagedMode('Дневник подопечного недоступен: он удалён, перенесён в архив или доступ закрыт.') })
-  }, [])
   useEffect(() => { prefetchViews() }, [])
   // Android system back — sheet, then page, then press-again-to-exit (see lib/back.js)
   useEffect(() => {
@@ -718,16 +645,5 @@ export default function App() {
       autoGymHere()
     })
   }, [])
-  // Keep Shell unmounted: its effects, stored user and history belong to the old browser
-  // session until the Mini App has established the current Telegram identity.
-  if (telegram && !['off', 'ready'].includes(telegram.status)) return (
-    <main lang="ru" className="telegram-entry" aria-busy={telegram.status !== 'error'}>
-      <h1>Жимолость</h1>
-      {telegram.status === 'error' ? <>
-        <p role="alert">{telegram.message}</p>
-        <button className="btn primary" onClick={() => retryTelegram()}>Повторить вход</button>
-      </> : <p role="status">Подключаем ваш дневник через Telegram…</p>}
-    </main>
-  )
-  return <HashRouter><Shell /></HashRouter>
+  return <TelegramGate><HashRouter><Shell /></HashRouter></TelegramGate>
 }

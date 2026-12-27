@@ -3154,7 +3154,6 @@ export default {
   '{0} programme': '{0} โปรแกรม',
   '{0} programmes': '{0} โปรแกรม',
   'Try the Halloween app icon': 'ลองไอคอนแอปฮาโลวีน',
-  'Written by the trainer': 'เทรนเนอร์บันทึกให้',
   // --- workout: a likely typo asked about at the tick ---
   'Is that right?': 'ถูกต้องไหม?',
   'Weight: {0} is more than twice your heaviest, {1}.': 'น้ำหนัก: {0} มากกว่าสองเท่าของสถิติสูงสุดของคุณ {1}',
