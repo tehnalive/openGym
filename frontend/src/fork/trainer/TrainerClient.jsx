@@ -146,10 +146,10 @@ export default function TrainerClient() {
   const planSheet = () => scheduleSheet({ linkId, name: res.name, schedule: res.schedule, onSaved: refresh })
   const view = useMemo(() => res && clientView(res.data), [res])
   const tabs = res ? SECTIONS.filter(s => res.grants[s.key]) : []
-  const back = () => nav('/trainer')
+  const back = () => nav('/trainer/clients')
 
   return <>
-    <div className="hdr"><button className="iconbtn" data-back="/trainer" onClick={settings ? () => setSettings(false) : back} aria-label={settings ? 'Назад' : 'Подопечные'}><Icon name="chevronLeft" /></button>
+    <div className="hdr"><button className="iconbtn" data-back="/trainer/clients" onClick={settings ? () => setSettings(false) : back} aria-label={settings ? 'Назад' : 'Подопечные'}><Icon name="chevronLeft" /></button>
       <div style={{ flex: 1, marginInlineStart: 12 }}><h1>{res?.name || 'Подопечный'}</h1>
         <div className="sub">{settings ? 'Настройки' : 'Только просмотр'}</div></div>
       {res && !settings && <button className="iconbtn" onClick={() => setSettings(true)} aria-label="Настройки"><Icon name="gear" /></button>}</div>

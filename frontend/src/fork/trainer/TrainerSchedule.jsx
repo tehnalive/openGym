@@ -1,8 +1,8 @@
 // The days a client comes to the trainer, the time, and whether the bot reminds the trainer that morning (TG14).
 // A sheet from the cabinet. Russian only, like the other trainer screens. No native date or time field: the days are
 // seven buttons, the time is a strip of chips and a pair of steppers, so it looks the same on every phone and in
-// both themes, and needs no keyboard.
-import { useState } from 'react'
+// both themes, and needs no keyboard. A day may have a time of its own: the row under "Время" says whose is being set.
+import { useEffect, useRef, useState } from 'react'
 import { useUI } from '../../store/useUI.js'
 import { trainerApi, errorText, WEEKDAYS } from './trainer.js'
 import { Button, Switch } from '../../components/ui.jsx'
@@ -40,56 +40,78 @@ function Step({ label, value, onMinus, onPlus }) {
   </div>
 }
 
+/** A time of day, or none: the usual hours as chips, any other with the steppers. */
+export function TimePicker({ time, onChange }) {
+  const chips = useRef(null)
+  const [h, m] = parts(time)
+  // The strip opens on the hour that is set: 18:30 has no chip of its own, 18:00 is where it would be.
+  useEffect(() => { chips.current?.querySelector('[data-near]')?.scrollIntoView?.({ inline: 'center', block: 'nearest' }) }, [])
+  const setHM = (hh, mm) => onChange(pad(((hh % 24) + 24) % 24) + ':' + pad(((mm % 60) + 60) % 60))
+  const stepHour = dir => setHM((h ?? 18) + dir, m ?? 0)
+  const stepMin = dir => { const next = (m ?? 0) + dir * 5; setHM((h ?? 18) + (next >= 60 ? 1 : next < 0 ? -1 : 0), next) }
+  return <>
+    <div ref={chips} className="chips sched-chips" role="group" aria-label="Время занятия">
+      <button type="button" className={'chip' + (time === '' ? ' on' : '')} onClick={() => onChange('')}>Без времени</button>
+      {QUICK_TIMES.map(q => <button key={q} type="button" data-near={q.slice(0, 2) === time.slice(0, 2) || undefined} className={'chip' + (time === q ? ' on' : '')} onClick={() => onChange(q)}>{q}</button>)}
+    </div>
+    <div className="sched-own">
+      <span className="dim small">Точное время</span>
+      <Step label="часы" value={h == null ? '--' : pad(h)} onMinus={() => stepHour(-1)} onPlus={() => stepHour(1)} />
+      <b aria-hidden="true">:</b>
+      <Step label="минуты" value={m == null ? '--' : pad(m)} onMinus={() => stepMin(-1)} onPlus={() => stepMin(1)} />
+    </div>
+  </>
+}
+
 function ScheduleForm({ linkId, name, schedule, close, onSaved }) {
   const [days, setDays] = useState(schedule?.days || [])
   const [time, setTime] = useState(schedule?.time || '')
+  const [times, setTimes] = useState(schedule?.times || {})
+  const [whose, setWhose] = useState(0)   // whose time the picker sets: 0 is every day, else the ISO weekday
   const [remind, setRemind] = useState(!!schedule?.remind)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const toggle = iso => setDays(d => (d.includes(iso) ? d.filter(x => x !== iso) : [...d, iso].sort((a, b) => a - b)))
-  const [h, m] = parts(time)
-  const setHM = (hh, mm) => setTime(pad(((hh % 24) + 24) % 24) + ':' + pad(((mm % 60) + 60) % 60))
-  const stepHour = dir => setHM((h ?? 18) + dir, m ?? 0)
-  const stepMin = dir => { const next = (m ?? 0) + dir * 5; setHM((h ?? 18) + (next >= 60 ? 1 : next < 0 ? -1 : 0), next) }
+  const timeOf = d => times[d] ?? time
+  const pick = next => { setDays(next); if (!next.includes(whose)) setWhose(0) }
+  const toggle = iso => pick(days.includes(iso) ? days.filter(x => x !== iso) : [...days, iso].sort((a, b) => a - b))
+  const setShown = v => { if (whose) setTimes(t => ({ ...t, [whose]: v })); else { setTime(v); setTimes({}) } }
   const save = async () => {
     setBusy(true); setError('')
     try {
-      const r = await trainerApi.setSchedule(linkId, { days, time, remind: remind && days.length > 0 })
+      const own = Object.fromEntries(Object.entries(times).filter(([d, t]) => days.includes(Number(d)) && t !== time))
+      const r = await trainerApi.setSchedule(linkId, { days, time, ...(Object.keys(own).length ? { times: own } : {}), remind: remind && days.length > 0 })
       onSaved?.(r.schedule)
       close()
     } catch (e) { setError(errorText(e)); setBusy(false) }
   }
   const on = remind && days.length > 0
+  const same = days.every(d => timeOf(d) === timeOf(days[0]))
   return <div className="sched">
     <h3 style={{ marginBottom: 4 }}>Расписание: {name}</h3>
-    <div className="dim small" style={{ marginBottom: 12 }}>В какие дни приходит.</div>
+    <div className="dim small" style={{ marginBottom: 12 }}>По каким дням занятия</div>
 
     <div className="sched-days" role="group" aria-label="Дни недели">
-      {WEEKDAYS.map(w => <button key={w.iso} type="button" aria-pressed={days.includes(w.iso)} aria-label={w.long}
-        className={'sched-day' + (days.includes(w.iso) ? ' on' : '')} onClick={() => toggle(w.iso)}>{w.short}</button>)}
+      {WEEKDAYS.map(w => { const comes = days.includes(w.iso); return <button key={w.iso} type="button" aria-pressed={comes} aria-label={w.long}
+        className={'sched-day' + (comes ? ' on' : '')} onClick={() => toggle(w.iso)}>{w.short}{comes && timeOf(w.iso) && <small>{timeOf(w.iso)}</small>}</button> })}
     </div>
     <div className="chips sched-chips" role="group" aria-label="Быстрый выбор дней">
       {PRESETS.map(p => <button key={p.label} type="button" className={'chip' + (p.days.length && sameDays(days, p.days) ? ' on' : '')}
-        onClick={() => setDays(p.days)}>{p.label}</button>)}
+        onClick={() => pick(p.days)}>{p.label}</button>)}
     </div>
 
-    <div className="tt" style={{ margin: '14px 0 4px', fontSize: 15 }}>Время</div>
-    <div className="chips sched-chips" role="group" aria-label="Время занятия">
-      <button type="button" className={'chip' + (time === '' ? ' on' : '')} onClick={() => setTime('')}>Без времени</button>
-      {QUICK_TIMES.map(q => <button key={q} type="button" className={'chip' + (time === q ? ' on' : '')} onClick={() => setTime(q)}>{q}</button>)}
-    </div>
-    <div className="sched-own">
-      <span className="dim small">Своё время</span>
-      <Step label="часы" value={h == null ? '--' : pad(h)} onMinus={() => stepHour(-1)} onPlus={() => stepHour(1)} />
-      <b aria-hidden="true">:</b>
-      <Step label="минуты" value={m == null ? '--' : pad(m)} onMinus={() => stepMin(-1)} onPlus={() => stepMin(1)} />
-    </div>
+    <div className="tt sched-h">Время</div>
+    {days.length > 1 && <div className="chips sched-chips" role="group" aria-label="Для какого дня">
+      <button type="button" aria-pressed={!whose} className={'chip' + (whose ? '' : ' on')} onClick={() => setWhose(0)}>Все дни</button>
+      {WEEKDAYS.filter(w => days.includes(w.iso)).map(w => <button key={w.iso} type="button" aria-pressed={whose === w.iso} aria-label={'Время: ' + w.long}
+        className={'chip' + (whose === w.iso ? ' on' : '')} onClick={() => setWhose(w.iso)}>{w.short}</button>)}
+    </div>}
+    <TimePicker key={whose} time={whose ? timeOf(whose) : time} onChange={setShown} />
 
     <div className="sched-remind">
       <div style={{ minWidth: 0 }}>
-        <div className="tt" style={{ fontSize: 15 }}>Напоминать утром в день занятия</div>
+        <div className="tt" style={{ fontSize: 15 }}>Напоминать в день занятия</div>
         <div className="dim small" style={{ lineHeight: 1.35 }}>
-          {days.length ? 'Напомню в ' + remindAt(time) + '. ' : ''}Бот напишет вам в Telegram: «Сегодня к вам придёт {name}». Нужно, чтобы вы открывали бота.
+          {!days.length ? '' : same ? 'В ' + remindAt(timeOf(days[0])) + '. ' : 'За час до занятия. '}Бот напишет вам в Telegram: «Сегодня к вам придёт {name}». Нужно, чтобы вы открывали бота.
         </div>
       </div>
       <Switch checked={on} disabled={!days.length} aria-label="Напоминать" onChange={setRemind} />

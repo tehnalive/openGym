@@ -10,4 +10,12 @@ export const SOURCE_URL = 'https://github.com/tehnalive/openGym/tree/telegram-mi
 // lookbehind, and one in this file, which every t() runs through, kept the app from starting on iOS 15 and 16.0 to 16.3.
 export const brandText = APP_NAME === 'openGym' ? text => text
   : text => (typeof text !== 'string' ? text : text.replace(/\ban opengym(?![\w.-])/gi, `a ${APP_NAME}`)
-    .replace(/(^|[^/\w.-])opengym(?![\w.-])/gi, (_, before) => before + APP_NAME))
+    .replace(/(^|[^/\w.-])opengym(?![\w.-])/gi, (_, before, at, all) => before + formAfter(all.slice(0, at + before.length))))
+
+// A Russian name changes with the word before it: "Твой год в Жимолости", "для Жимолости", "с Жимолостью". Only the words
+// openGym's Russian sentences put there; anywhere else the name stands as it is.
+const FORMS = { Жимолость: ['Жимолости', 'Жимолостью'] }[APP_NAME]
+function formAfter(text) {
+  if (!FORMS) return APP_NAME
+  return /(^|[\s(«])(в|о|из|для|от|до|без|у|версии|плана|копия|копии) $/i.test(text) ? FORMS[0] : /(^|[\s(«])с $/i.test(text) ? FORMS[1] : APP_NAME
+}

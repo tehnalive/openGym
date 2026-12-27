@@ -1,37 +1,58 @@
-// Settings card for trainer mode (TG14, stage 1): the trainer role, the way into the cabinet, and "my trainer".
-// Shown to Telegram profiles only. Russian only, like the other Telegram-only screens.
+// Trainer mode in Settings (TG14): "my trainer" for a client; for everybody else one row, which switches the role on
+// in a sheet of its own and afterwards leads into the cabinet. Shown to Telegram profiles only. Russian only, like the
+// other Telegram-only screens.
 import { useCallback, useEffect, useState } from 'react'
 import { useStore } from '../../store/useStore.js'
 import { useUI } from '../../store/useUI.js'
-import { nav } from '../../lib/nav.js'
+import { closeThenNav, nav } from '../../lib/nav.js'
 import { trainerApi, errorText, grantsText, pauseText } from './trainer.js'
-import { Row, Section, Switch } from '../../components/ui.jsx'
+import { Button, Check, Row, Section } from '../../components/ui.jsx'
 import { confirmSheet } from '../../sheets.jsx'
 
 const toast = m => useUI.getState().toast(m)
 
+/** Switch the role. The tab bar shows the cabinet instead of the exercise library for a trainer (components/TabBar.jsx). */
+async function setRole(on) {
+  await trainerApi.setRole(on, on)
+  useStore.setState(s => ({ user: s.user ? { ...s.user, trainer: on } : s.user }))
+}
+
+function BecomeTrainer({ close }) {
+  const [age, setAge] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const start = async () => {
+    setBusy(true); setError('')
+    try { await setRole(true); closeThenNav(close, '/trainer') } catch (e) { setError(errorText(e)); setBusy(false) }
+  }
+  return <>
+    <h3>Режим тренера</h3>
+    <div style={{ lineHeight: 1.45, marginBottom: 12 }}>Появится кабинет: расписание занятий, дневники подопечных и готовые программы для них. Место есть для пяти подопечных.</div>
+    <div className="dim small" style={{ lineHeight: 1.4, marginBottom: 16 }}>Ваш собственный дневник остаётся отдельным, вкладка «Кабинет» ведёт из него к подопечным и обратно.</div>
+    <div className="row" style={{ gap: 10, marginBottom: 16 }}>
+      <Check checked={age} onChange={setAge} label="Мне есть 18 лет" /><span className="small">Мне есть 18 лет</span>
+    </div>
+    <Button variant="primary" disabled={busy || !age} onClick={start}>{busy ? 'Включаем…' : 'Включить'}</Button>
+    <div style={{ height: 8 }} />
+    <Button variant="ghost" className="dim" onClick={close}>Отмена</Button>
+    {error && <div role="alert" className="small" style={{ color: 'var(--red)', margin: '12px 0 0', lineHeight: 1.4 }}>{error}</div>}
+  </>
+}
+
 export default function TrainerSettings() {
   const user = useStore(s => s.user)
   const [me, setMe] = useState(null)
-  const [age, setAge] = useState(false)
-  const [busy, setBusy] = useState(false)
   const load = useCallback(() => trainerApi.me().then(setMe).catch(() => setMe(false)), [])
   useEffect(() => { if (user) load() }, [user?.id, load])
-  if (!user || me === false) return null
-  if (!me) return null
+  if (!user || !me) return null
 
   const trainer = me.trainer
-  const toggle = async on => {
-    setBusy(true)
-    try {
-      await trainerApi.setRole(on, age); setAge(false)
-      // The tab bar shows the cabinet instead of the exercise library for a trainer (components/TabBar.jsx).
-      useStore.setState(s => ({ user: s.user ? { ...s.user, trainer: on } : s.user }))
-      await load()
-    }
-    catch (e) { toast(errorText(e)) }
-    finally { setBusy(false) }
-  }
+  const stop = () => confirmSheet({
+    title: 'Выключить режим тренера?',
+    message: 'Кабинет исчезнет, приглашения без ответа перестанут работать. Подопечных сначала нужно отвязать или удалить.',
+    confirmText: 'Выключить', danger: true,
+    onConfirm: async () => { try { await setRole(false); toast('Режим тренера выключен'); await load() } catch (e) { toast(errorText(e)) } },
+  })
   // The trainer may have moved the client to the archive: the link still stands (no other trainer can be accepted) but
   // the trainer sees nothing. Or put them on pause: the access is the same, only the reminders stop.
   const archived = me.asClient?.status === 'archived'
@@ -55,20 +76,14 @@ export default function TrainerSettings() {
         subtitle={archived ? 'Связь в архиве у тренера' : [me.asClient.pause ? pauseText(me.asClient.pause) : '', 'Открыто: ' + grantsText(me.asClient.grants)].filter(Boolean).join(' · ')} />
       <Row icon="signOut" iconTint="var(--red)" title={archived ? 'Завершить связь' : 'Прекратить доступ'} danger onClick={endTrust} />
     </Section>}
-    <Section title="Режим тренера"
-      footer={trainer.enabled ? `Подопечных: ${trainer.clients} из ${trainer.limit}. Данные подопечных остаются у них.` : 'Тренер приглашает подопечных ссылкой и смотрит историю, замеры и статистику, которые они открыли. До 5 подопечных.'}>
-      {trainer.enabled
-        ? <>
-          <Row icon="person" iconTint="var(--green)" title="Кабинет тренера" accessory="chevron" onClick={() => nav('/trainer')} />
-          <Row icon="personCircle" iconTint="var(--grey)" title="Я тренер"><Switch checked disabled={busy} aria-label="Я тренер" onChange={() => toggle(false)} /></Row>
-        </>
-        : <>
-          <label className="lrow" style={{ gap: 10 }}>
-            <input type="checkbox" checked={age} onChange={e => setAge(e.target.checked)} />
-            <span className="lrow-m"><span className="lrow-t">Мне есть 18 лет</span></span>
-          </label>
-          <Row icon="personCircle" iconTint="var(--grey)" title="Я тренер"><Switch checked={false} disabled={busy || !age} aria-label="Я тренер" onChange={() => toggle(true)} /></Row>
-        </>}
-    </Section>
+    {trainer.enabled
+      ? <Section title="Режим тренера">
+        <Row icon="person" iconTint="var(--green)" title="Кабинет тренера" subtitle={`Подопечных: ${trainer.clients} из ${trainer.limit}`} accessory="chevron" onClick={() => nav('/trainer')} />
+        <Row icon="signOut" iconTint="var(--grey)" title="Выключить режим тренера" onClick={stop} />
+      </Section>
+      : <Section>
+        <Row icon="person" iconTint="var(--green)" title="Стать тренером" subtitle="Расписание, дневники и программы подопечных" accessory="chevron"
+          onClick={() => useUI.getState().openSheet(close => <BecomeTrainer close={close} />)} />
+      </Section>}
   </>
 }

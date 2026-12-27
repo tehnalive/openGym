@@ -2,13 +2,15 @@
      screen is the mascot appearing on violet instead of a black page. Markup and CSS only (no script
      for the Content-Security-Policy to hash). lib/boot.js takes it away the moment the app can draw,
      so it never adds a wait; its timings follow the two animations above (appear 0.7 s, then a
-     1.25 s pulse). -->
+     1.25 s pulse). Between two diaries (data-quick, fork/trainer/managed-mode.js) the mascot stands still:
+     hideBoot waits for no animation then. -->
 <style>
   #boot{position:fixed;inset:0;z-index:2147483000;display:grid;place-items:center;background:radial-gradient(circle at 50% 42%,#2a1670 0,#120a30 55%,#0a0816 100%);transition:opacity .22s ease-out}
   #boot.out{opacity:0;pointer-events:none}
   #boot .m{animation:boot-in .7s cubic-bezier(.2,.8,.2,1) both}
   #boot img{display:block;width:144px;height:144px;border-radius:26%;box-shadow:0 0 56px 6px rgba(168,85,247,.42)}
   #boot .db{animation:boot-pulse 1.25s ease-in-out .75s infinite}
+  #boot[data-quick] .m,#boot[data-quick] .db{animation:none}
   @keyframes boot-in{from{opacity:0;transform:scale(.72)}}
   @keyframes boot-pulse{50%{transform:scale(1.05)}}
   #boot.fail{place-items:center;padding:24px}
@@ -18,7 +20,7 @@
   #boot.fail button{font:inherit;font-weight:600;color:#fff;background:#a855f7;border:0;border-radius:12px;min-height:44px;padding:0 28px}
   @media (prefers-reduced-motion:reduce){
     #boot .m{animation:none}
-    #boot .db{animation:boot-breathe 1.6s ease-in-out infinite}
+    #boot:not([data-quick]) .db{animation:boot-breathe 1.6s ease-in-out infinite}
     @keyframes boot-breathe{50%{opacity:.7}}
   }
 </style>

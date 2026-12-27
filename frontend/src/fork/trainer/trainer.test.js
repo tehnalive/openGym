@@ -4,7 +4,7 @@ import {
   trainerTokenOf, launchOf, shareIdOf, capturePendingShare, peekPendingTrainer, takePendingTrainer, clearPendingTrainer,
   peekPendingShare, clearPendingShare, takePendingShare,
 } from '../plan-link.js'
-import { normalizeGrants, canConsent, grantsText, clientView, workoutRows, muscleRows, daysSince, ago, errorText, pctColor, seenText, rowCompliance, attentionItems, sortByAttention, complianceTiles } from './trainer.js'
+import { normalizeGrants, canConsent, grantsText, clientView, workoutRows, muscleRows, errorText, pctColor, clientLine, clientScore, groupClients, complianceTiles } from './trainer.js'
 import { EXDB } from '../../lib/exercises.ts'
 
 const TOKEN = 't_' + 'A1b2C3d4E5f6G7h8I9j0K_'   // 22 characters after the prefix
@@ -91,15 +91,7 @@ describe('the client view', () => {
   })
 })
 
-describe('small helpers', () => {
-  it('counts days since the last workout', () => {
-    const now = new Date(2026, 9, 30)
-    expect(daysSince('2026-10-30', now)).toBe(0)
-    expect(daysSince('2026-10-23', now)).toBe(7)
-    expect(daysSince(null, now)).toBe(null)
-    expect(daysSince('garbage', now)).toBe(null)
-    expect([ago(null), ago(0), ago(1), ago(9)]).toEqual(['нет тренировок', 'сегодня', 'вчера', '9 дн. назад'])
-  })
+describe('a refusal', () => {
   it('shows the server wording, or ours', () => {
     expect(errorText({ status: 409, data: { error: 'Сейчас доступно 5 подопечных, позже появится возможность добавить больше' } })).toMatch(/^Сейчас доступно 5/)
     expect(errorText({ status: 429 })).toMatch(/Слишком много/)
@@ -107,34 +99,14 @@ describe('small helpers', () => {
   })
 })
 
-describe('the trainer week', () => {
-  const clients = [
-    { linkId: 'a', name: 'Вася', schedule: { days: [1, 3, 5], time: '18:00', remind: true } },
-    { linkId: 'b', name: 'Аня', schedule: { days: [1], time: '09:30', remind: false } },
-    { linkId: 'c', name: 'Боря', schedule: { days: [1], time: '', remind: false } },
-    { linkId: 'd', name: 'Без дней', schedule: null },
-  ]
-  it('names the days, the time and the reminder', async () => {
+describe('the week of a client in one line', () => {
+  it('names the days with their time, a day with a time of its own apart', async () => {
     const { scheduleText } = await import('./trainer.js')
-    expect(scheduleText(clients[0].schedule)).toBe('Пн Ср Пт · 18:00 · напоминание')
+    expect(scheduleText({ days: [1, 3, 5], time: '18:00', remind: true })).toBe('Пн Ср Пт 18:00')
+    expect(scheduleText({ days: [1, 3, 6], time: '18:30', times: { 6: '12:00' } })).toBe('Пн Ср 18:30 · Сб 12:00')
+    expect(scheduleText({ days: [1, 6], time: '18:30', times: { 1: '' } })).toBe('Пн · Сб 18:30')
     expect(scheduleText({ days: [7], time: '', remind: false })).toBe('Вс')
-    expect(scheduleText(null)).toBe('')
-    expect(scheduleText({ days: [], time: '10:00', remind: true })).toBe('')
-  })
-  it('lists who comes on a day by time, the ones with no time last', async () => {
-    const { clientsOn, weekPlan } = await import('./trainer.js')
-    expect(clientsOn(clients, 1).map(x => x.name)).toEqual(['Аня', 'Вася', 'Боря'])
-    expect(clientsOn(clients, 2)).toEqual([])
-    expect(clientsOn(clients, 3).map(x => x.name)).toEqual(['Вася'])
-    const week = weekPlan(clients)
-    expect(week.map(d => d.short)).toEqual(['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'])
-    expect(week[0].clients).toHaveLength(3)
-    expect(week[4].clients.map(x => x.name)).toEqual(['Вася'])
-  })
-  it('reads the ISO weekday of a date: Sunday is 7', async () => {
-    const { isoWeekday } = await import('./trainer.js')
-    expect(isoWeekday(new Date(2026, 10, 1))).toBe(7)
-    expect(isoWeekday(new Date(2026, 10, 2))).toBe(1)
+    expect([scheduleText(null), scheduleText({ days: [], time: '10:00', remind: true })]).toEqual(['', ''])
   })
 })
 
@@ -159,86 +131,57 @@ describe('pause and archive helpers', () => {
     expect(archivedText('2026-11-03T08:00:00Z')).toMatch(/^В архиве с 3 нояб\.?$/)
     expect(archivedText(null)).toBe('В архиве')
   })
-  it('does not expect a client on pause on their days', async () => {
-    const { clientsOn, weekPlan, pausedOnWeekday } = await import('./trainer.js')
-    const clients = [
-      { linkId: 'a', name: 'Вася', schedule: { days: [1], time: '10:00', remind: true }, pause: null },
-      { linkId: 'b', name: 'Петя', schedule: { days: [1], time: '11:00', remind: true }, pause: { until: null } },
-    ]
-    expect(clientsOn(clients, 1).map(x => x.name)).toEqual(['Вася'])
-    expect(weekPlan(clients)[0].clients.map(x => x.name)).toEqual(['Вася'])
-    expect(pausedOnWeekday(clients, 1).map(x => x.name)).toEqual(['Петя'])
-    expect(pausedOnWeekday(clients, 2)).toEqual([])
-  })
-  it('hides a client in the week only on the days up to the end of the pause, included', async () => {
-    const { clientsOn, weekPlan, pausedOnWeekday, dateOfWeekday, archivedText } = await import('./trainer.js')
-    const now = new Date(2026, 10, 3, 10)   // Tuesday 3 Nov 2026
-    const petya = { linkId: 'b', name: 'Петя', schedule: { days: [2, 4, 6, 1], time: '', remind: false }, pause: { until: '2026-11-05' } }
-    expect([1, 2, 3, 4, 6, 7].map(i => dateOfWeekday(i, now))).toEqual(['2026-11-09', '2026-11-03', '2026-11-04', '2026-11-05', '2026-11-07', '2026-11-08'])
-    // Tue (today) and Thu (the last paused day) are off; Sat and the next Monday are after the pause: expected again.
-    expect(clientsOn([petya], 2, now)).toEqual([])
-    expect(clientsOn([petya], 4, now)).toEqual([])
-    expect(clientsOn([petya], 6, now).map(x => x.name)).toEqual(['Петя'])
-    expect(clientsOn([petya], 1, now).map(x => x.name)).toEqual(['Петя'])
-    expect(weekPlan([petya], now).filter(d => d.clients.length).map(d => d.short)).toEqual(['Пн', 'Сб'])
-    expect(pausedOnWeekday([petya], 4, now).map(x => x.name)).toEqual(['Петя'])
-    expect(pausedOnWeekday([petya], 6, now)).toEqual([])
-    // A pause with no end covers every day.
-    expect(clientsOn([{ ...petya, pause: { until: null } }], 6, now)).toEqual([])
-    // The archive date is the trainer's day when the server sends it.
-    expect(archivedText('2026-11-03')).toMatch(/^В архиве с 3 нояб/)
-  })
 })
 
 describe('plan compliance wording', () => {
   const win = (planned, done, workouts = done) => ({ planned, done, workouts, pct: planned ? Math.round(done * 100 / planned) : null })
-  const comp = (extra = {}) => ({ d7: win(6, 5), d30: win(24, 20), d90: win(70, 50), hasSchedule: true, lastWorkout: '2026-11-01', daysSinceLast: 3, attention: null, ...extra })
+  const comp = (extra = {}) => ({ d7: win(6, 5), d30: win(24, 20), d90: win(70, 50), hasSchedule: true, trained30: 20, lastWorkout: '2026-11-01', daysSinceLast: 3, attention: null, ...extra })
 
   it('colours by the thresholds: 80 and up green, 50 to 79 amber, under 50 red, none for no plan', () => {
-    expect([100, 80, 79, 50, 49, 0].map(pctColor)).toEqual(['var(--green)', 'var(--green)', 'var(--orange)', 'var(--orange)', 'var(--red)', 'var(--red)'])
+    expect([100, 80, 79, 50, 49, 0].map(pctColor)).toEqual(['var(--green-ink)', 'var(--green-ink)', 'var(--orange-ink)', 'var(--orange-ink)', 'var(--red-ink)', 'var(--red-ink)'])
     expect([pctColor(null), pctColor(undefined)]).toEqual(['', ''])
   })
 
-  it('says when the client was last seen', () => {
-    expect([null, 0, 1, 3].map(n => seenText({ daysSinceLast: n }))).toEqual(['ещё не тренировался', 'тренировался сегодня', 'тренировался вчера', 'был 3 дн. назад'])
-    expect(seenText(null)).toBe('ещё не тренировался')
+  it('the line of a client: when they trained last, why they need a look, a pause; what is open when the history is not', () => {
+    const line = (extra, c = {}) => clientLine({ ...c, compliance: comp(extra) })
+    expect([null, 0, 1, 3, 5, 21].map(n => line({ daysSinceLast: n }).text)).toEqual(['Тренировок ещё нет', 'Тренировка сегодня', 'Тренировка вчера', 'Тренировка 3 дня назад', 'Тренировка 5 дней назад', 'Тренировка 21 день назад'])
+    expect(line({ attention: 'quiet', daysSinceLast: 19 })).toEqual({ text: '19 дней без тренировок', warn: true })
+    expect(line({ attention: 'quiet', daysSinceLast: null })).toEqual({ text: 'Тренировок ещё нет', warn: true })
+    expect(line({ attention: 'drop', d7: win(5, 2) })).toEqual({ text: 'За неделю 40% плана', warn: true })
+    expect(line({ attention: 'quiet', daysSinceLast: 19 }, { pause: { until: null } })).toEqual({ text: 'Пауза' })
+    expect(clientLine({ grants: { measures: true }, compliance: null })).toEqual({ text: 'Открыто: замеры и вес' })
   })
 
-  it('a row: the 30 day percentage with its colour; none while on pause; the plan line without a plan; nothing without the history', () => {
-    expect(rowCompliance({ compliance: comp() })).toMatchObject({ pct: '83%', color: 'var(--green)', note: '', seen: 'был 3 дн. назад' })
-    expect(rowCompliance({ compliance: comp({ d30: win(24, 10) }) })).toMatchObject({ pct: '42%', color: 'var(--red)' })
-    expect(rowCompliance({ pause: { until: null }, compliance: comp() })).toMatchObject({ pct: '', note: '' })
-    expect(rowCompliance({ compliance: comp({ hasSchedule: false, d30: win(0, 0, 6) }) })).toMatchObject({ pct: '', note: 'нет плана · 6 трен. за 30 дн.' })
-    expect(rowCompliance({ compliance: comp({ d30: win(0, 0, 2) }) }).note).toBe('пока нечего считать · 2 трен. за 30 дн.')
-    expect(rowCompliance({ compliance: null })).toBe(null)
-    expect(rowCompliance({})).toBe(null)
+  it('the figure of a client over 30 days: the plan in its colour, or the workouts; none on pause or without the history', () => {
+    expect(clientScore({ compliance: comp() })).toEqual({ value: '83%', unit: '30 дней', color: 'var(--green-ink)', label: 'Соблюдение плана за 30 дней: 83%' })
+    expect(clientScore({ compliance: comp({ d30: win(24, 0) }) })).toMatchObject({ value: '0%', color: 'var(--red-ink)' })
+    expect(clientScore({ compliance: comp({ hasSchedule: false, d30: win(0, 0, 6), trained30: 6 }) })).toMatchObject({ value: '6', unit: 'за 30 дней', color: '' })
+    expect([clientScore({ compliance: comp({ d30: win(0, 0), trained30: 0 }) }), clientScore({ pause: { until: null }, compliance: comp() }), clientScore({ compliance: null }), clientScore({})]).toEqual([null, null, null, null])
   })
 
-  it('the attention list: quiet first (the longest), then the falls (the lowest); not on pause; no long dashes', () => {
-    const clients = [
-      { linkId: 'a', name: 'Анна', compliance: comp() },
+  it('who needs a look: the silent first (the longest), then the weeks that fell (the lowest); the others by name', () => {
+    const { attention, rest } = groupClients([
+      { linkId: 'a', name: 'Юля', compliance: comp() },
       { linkId: 'b', name: 'Иван', compliance: comp({ attention: 'quiet', daysSinceLast: 9 }) },
       { linkId: 'c', name: 'Мария', compliance: comp({ attention: 'drop', d7: win(5, 2) }) },
+      { linkId: 'h', name: 'Глеб', compliance: comp({ attention: 'drop', d7: win(5, 1) }) },
       { linkId: 'd', name: 'Олег', compliance: comp({ attention: 'quiet', daysSinceLast: 20 }) },
       { linkId: 'e', name: 'Ира', pause: { until: null }, compliance: comp({ attention: 'quiet', daysSinceLast: 30 }) },
       { linkId: 'f', name: 'Юра', compliance: comp({ attention: 'quiet', daysSinceLast: null }) },
       { linkId: 'g', name: 'Лена', compliance: null },
-    ]
-    const items = attentionItems(clients)
-    expect(items.map(x => x.text)).toEqual([
-      'Юра: ещё нет тренировок', 'Олег: нет тренировок 20 дн.', 'Иван: нет тренировок 9 дн.', 'Мария: соблюдение за неделю упало до 40%'])
-    expect(items.every(x => !x.text.includes('—'))).toBe(true)
-    expect(sortByAttention(clients).map(c => c.name)).toEqual(['Юра', 'Олег', 'Иван', 'Мария', 'Анна', 'Ира', 'Лена'])
-    expect(attentionItems(null)).toEqual([])
+    ])
+    expect(attention.map(c => c.name)).toEqual(['Юра', 'Олег', 'Иван', 'Глеб', 'Мария'])
+    expect(rest.map(c => c.name)).toEqual(['Ира', 'Лена', 'Юля'])
+    expect(groupClients(null)).toEqual({ attention: [], rest: [] })
   })
 
-  it('three tiles: percent and "выполнено 5 из 6"; a dash and the count of workouts without a plan', () => {
+  it('three tiles: percent and "выполнено 5 из 6"; the count of workouts without a plan', () => {
     expect(complianceTiles(comp())).toEqual([
-      { key: 'd7', label: '7 дней', pct: '83%', color: 'var(--green)', sub: 'выполнено 5 из 6' },
-      { key: 'd30', label: '30 дней', pct: '83%', color: 'var(--green)', sub: 'выполнено 20 из 24' },
-      { key: 'd90', label: '90 дней', pct: '71%', color: 'var(--orange)', sub: 'выполнено 50 из 70' }])
+      { key: 'd7', label: '7 дней', pct: '83%', color: 'var(--green-ink)', sub: 'выполнено 5 из 6' },
+      { key: 'd30', label: '30 дней', pct: '83%', color: 'var(--green-ink)', sub: 'выполнено 20 из 24' },
+      { key: 'd90', label: '90 дней', pct: '71%', color: 'var(--orange-ink)', sub: 'выполнено 50 из 70' }])
     const none = complianceTiles(comp({ hasSchedule: false, d7: win(0, 0, 2), d30: win(0, 0, 6), d90: win(0, 0, 9) }))
-    expect(none.map(t => [t.pct, t.sub])).toEqual([['–', '2 трен.'], ['–', '6 трен.'], ['–', '9 трен.']])
+    expect(none.map(t => [t.pct, t.sub])).toEqual([['2', 'тренировки'], ['6', 'тренировок'], ['9', 'тренировок']])
     expect(complianceTiles(null)).toEqual([])
   })
 })

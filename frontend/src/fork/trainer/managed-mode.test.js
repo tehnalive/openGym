@@ -1,7 +1,7 @@
 // Managed mode (TG14): the trainer's app opened in a client's name must not touch the trainer's own storage and
 // must not reach any API route but the client's diary. Run against a fake window, so the guards are the real ones.
 import { describe, it, expect, vi } from 'vitest'
-import { readonlyCompliance, subscribeCompliance, enterReadonlyMode, shownLang, routeFor, scoped, detect, installManagedGuards, apiPathOf, managedConfig, enterManagedMode, leaveManagedMode, takeManagedNotice, MANAGED_PREFIX } from './managed-mode.js'
+import { readonlyCompliance, subscribeCompliance, enterReadonlyMode, shownLang, routeFor, scoped, detect, installManagedGuards, apiPathOf, managedConfig, enterManagedMode, leaveManagedMode, takeManagedNotice, cameBack, runningWorkout, LIST, MANAGED_PREFIX } from './managed-mode.js'
 
 const ID = 'gDzEuZgmpoBd'
 
@@ -255,6 +255,53 @@ describe('entering and leaving', () => {
     expect(win.location.assign).toHaveBeenLastCalledWith('/app/?m=out#/trainer')
     expect(takeManagedNotice(win)).toBe('Не открылось')
     expect(takeManagedNotice(win)).toBe('')
+  })
+})
+
+describe('from the cabinet into a diary and back', () => {
+  it('the flag carries the page to come back to, and starting a workout for one load only', () => {
+    const win = fakeWindow()
+    enterManagedMode(ID, 'Мама', 'ru', win, { from: '/trainer/clients', start: true })
+    const next = fakeWindow({ href: `https://gym.example/?as=${ID}#/home` })
+    next.sessionStorage.setItem('gym_as', win.sessionStorage.getItem('gym_as'))
+    expect(detect(next)).toEqual({ id: ID, name: 'Мама', kind: 'managed', lang: 'ru', from: '/trainer/clients', start: true })
+    // The page loaded again: the same diary, and nothing starts by itself.
+    const again = fakeWindow(); again.sessionStorage.setItem('gym_as', next.sessionStorage.getItem('gym_as'))
+    expect(detect(again)).toEqual({ id: ID, name: 'Мама', kind: 'managed', lang: 'ru', from: '/trainer/clients' })
+  })
+  it('takes only its own pages for a way back, and never starts a workout for a Telegram client', () => {
+    const win = fakeWindow()
+    enterManagedMode(ID, 'x', 'ru', win, { from: 'https://evil.example/' })
+    expect('from' in JSON.parse(win.sessionStorage.getItem('gym_as'))).toBe(false)
+    win.sessionStorage.setItem('gym_as', JSON.stringify({ id: ID, name: 'x', from: '//evil.example', start: 'yes' }))
+    expect(detect(win)).toEqual({ id: ID, name: 'x', kind: 'managed', lang: '' })
+    enterReadonlyMode(ID, 'x', 'ru', {}, win, { from: '/trainer', start: true })
+    expect(JSON.parse(win.sessionStorage.getItem('gym_as'))).toMatchObject({ kind: 'readonly', from: '/trainer' })
+    expect(win.sessionStorage.getItem('gym_as')).not.toContain('start')
+  })
+  it('leaving can lead to the own diary; the app knows it came back and did not just start', () => {
+    const win = fakeWindow()
+    leaveManagedMode('', win, '/home')
+    expect(win.location.assign).toHaveBeenLastCalledWith('/?m=out#/home')
+    expect([cameBack(fakeWindow({ href: 'https://gym.example/?m=out#/trainer' })), cameBack(fakeWindow()), cameBack(fakeWindow({ href: 'https://gym.example/?m=outside' }))]).toEqual([true, false, false])
+  })
+  it('the list of the cabinet is readable in a diary, though the trainer\'s other keys are not', () => {
+    const win = fakeWindow()
+    win.sessionStorage.setItem(LIST, '{"clients":[]}'); win.sessionStorage.setItem('other', '1')
+    installManagedGuards(win, { id: ID, name: '' })
+    expect([win.sessionStorage.getItem(LIST), win.sessionStorage.getItem('other')]).toEqual(['{"clients":[]}', null])
+  })
+  it('knows of a workout running on this device in any diary, from inside another one too', () => {
+    const win = fakeWindow(), run = more => JSON.stringify({ unit: 'kg', active: { start: 1000, entries: [], ...more } })
+    win.localStorage.setItem('gym_state_v1', run({ pausedAt: 5000 }))
+    win.localStorage.setItem(MANAGED_PREFIX('link-oleg-01') + 'gym_state_v1', run())
+    win.localStorage.setItem(MANAGED_PREFIX('link-edit-01') + 'gym_state_v1', run({ editingWorkoutId: 'w1' }))   // a past one, opened to change it
+    win.localStorage.setItem(MANAGED_PREFIX('link-past-01') + 'gym_state_v1', run({ backfill: true }))
+    win.localStorage.setItem(MANAGED_PREFIX('link-idle-01') + 'gym_state_v1', '{"active":null}')
+    win.localStorage.setItem(MANAGED_PREFIX('link-bad-001') + 'gym_state_v1', '{"active":{')
+    installManagedGuards(win, { id: ID, name: '' })
+    expect([runningWorkout('link-oleg-01'), runningWorkout()]).toEqual([{ start: 1000, pausedAt: 0 }, { start: 1000, pausedAt: 5000 }])
+    expect(['link-edit-01', 'link-past-01', 'link-idle-01', 'link-bad-001', 'link-none-01', ID].map(id => runningWorkout(id))).toEqual([null, null, null, null, null, null])
   })
 })
 

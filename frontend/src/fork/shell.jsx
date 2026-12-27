@@ -3,8 +3,8 @@
      TelegramGate    nothing of the app is mounted before Telegram has said who this is
      useForkShell    whose diary is open, its language, and the screens that come before openGym's own (`view`)
      ForkLayer       the bar over a client's diary, or the offers that wait for a signed-in Telegram profile */
-import { useEffect, useState } from 'react'
-import { Routes, Route, Navigate } from 'react-router-dom'
+import { useEffect, useRef, useState } from 'react'
+import { Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { useStore } from '../store/useStore.js'
 import { api } from '../lib/api.js'
 import { hideBoot } from '../lib/boot.js'
@@ -13,7 +13,7 @@ import { lazyView } from '../components/LazyView.jsx'
 import Home from '../views/Home.jsx'
 import Plan from '../views/Plan.jsx'
 import Workout from '../views/Workout.jsx'
-import { isManagedMode, isReadonlyMode, managedInfo, shownLang, leaveManagedMode } from './trainer/managed-mode.js'
+import { isManagedMode, isReadonlyMode, managedInfo, shownLang, leaveManagedMode, cameBack } from './trainer/managed-mode.js'
 import ManagedBar, { ManagedEnded } from './trainer/ManagedBar.jsx'
 import TrainerConsentGate from './trainer/TrainerConsent.jsx'
 import TrainerOfferGate from './trainer/TrainerOffer.jsx'
@@ -28,10 +28,13 @@ const ReadonlyHome = named(readonly, 'ReadonlyHome')
 const ReadonlyHistory = named(readonly, 'ReadonlyHistory')
 const ReadonlyMeasures = named(readonly, 'ReadonlyMeasures')
 const ReadonlyStats = named(readonly, 'ReadonlyStats')
-const TrainerHome = lazyView(() => import('./trainer/TrainerHome.jsx'))
-const TrainerClient = lazyView(() => import('./trainer/TrainerClient.jsx'))
-const TrainerManaged = lazyView(() => import('./trainer/TrainerManaged.jsx'))
-const TrainerTemplates = lazyView(() => import('./trainer/TrainerTemplates.jsx'))
+// The cabinet's screens, fetched ahead for a trainer once the app is up, as App.jsx does with openGym's own.
+const cabinet = []
+const TrainerCalendar = lazyView(() => import('./trainer/TrainerCalendar.jsx'), cabinet)
+const TrainerClients = lazyView(() => import('./trainer/TrainerClients.jsx'), cabinet)
+const TrainerTemplates = lazyView(() => import('./trainer/TrainerTemplates.jsx'), cabinet)
+const TrainerClient = lazyView(() => import('./trainer/TrainerClient.jsx'), cabinet)
+const TrainerManaged = lazyView(() => import('./trainer/TrainerManaged.jsx'), cabinet)
 const ManagedSettings = lazyView(() => import('./trainer/ManagedSettings.jsx'))
 const RoutineEdit = lazyView(() => import('../views/RoutineEdit.jsx'))
 const Stats = lazyView(() => import('../views/Stats.jsx'))
@@ -74,7 +77,8 @@ const managedRoutes = l => <Routes location={l}>
 </Routes>
 
 const trainerRoutes = l => <Routes location={l}>
-  <Route path="/trainer" element={<TrainerHome />} />
+  <Route path="/trainer" element={<TrainerCalendar />} />
+  <Route path="/trainer/clients" element={<TrainerClients />} />
   <Route path="/trainer/templates" element={<TrainerTemplates />} />
   <Route path="/trainer/m/:linkId" element={<TrainerManaged />} />
   <Route path="/trainer/:linkId" element={<TrainerClient />} />
@@ -84,11 +88,35 @@ const trainerRoutes = l => <Routes location={l}>
 // Screens of openGym a Mini App has no use for, and where their address leads instead.
 const ELSEWHERE = { '/progress-photos': '/stats', '/assistants': '/settings' }
 
+// The side a trainer was on last, the cabinet or the own diary: the app opens there again (TRAINER_MODE.md 5.0).
+const SIDE = 'gym_trainer_side'
+const START = /^\/(home)?$|^\/tgWebApp/   // where a start lands by itself: Telegram's own launch parameters are in the address too
+function useSide(trainer) {
+  const { pathname } = useLocation(), navigate = useNavigate()
+  const started = useRef(false)
+  const inCabinet = /^\/trainer(\/|$)/.test(pathname)
+  useEffect(() => {
+    if (!trainer) return
+    try {
+      if (!started.current && !cameBack() && START.test(pathname) && localStorage.getItem(SIDE) === 'cabinet') navigate('/trainer', { replace: true })
+      else localStorage.setItem(SIDE, inCabinet ? 'cabinet' : 'diary')
+    } catch { /* storage blocked: the app opens on Home */ }
+    started.current = true
+  }, [trainer, inCabinet])   // eslint-disable-line react-hooks/exhaustive-deps -- a move between the two sides, not every page
+}
+
 export function useForkShell() {
   const managed = isManagedMode()
   const config = useStore(s => s.config)
   const authed = useStore(s => !!(s.user || s.isGuest()))
   const inTelegram = useStore(s => s.telegram?.status === 'ready')
+  const trainer = useStore(s => !managed && !!s.user?.trainer) && inTelegram
+  useSide(trainer)
+  useEffect(() => {
+    if (!trainer) return
+    const id = setTimeout(() => cabinet.forEach(load => load().catch(() => {})), 800)
+    return () => clearTimeout(id)
+  }, [trainer])
   const [preview, setPreview] = useState(() => import.meta.env.DEV && new URLSearchParams(window.location.search).get('firstRunPreview') === '1')
   const firstRun = useStore(s => !managed && s.ready && !!(s.user || s.isGuest()) && !s.needsMobileOnboarding && !s.permSteps
     && (preview || (inTelegram && needsFirstRunOnboarding(s.S))))

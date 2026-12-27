@@ -8,7 +8,7 @@ import { useUI } from '../../store/useUI.js'
 import { trainerApi, errorText } from './trainer.js'
 import { compositionLine, routineChoices, templateBody, exerciseLine, exercisesCount, routinesCount, droppedLine } from './trainer-templates.js'
 import AssignPanel from './TrainerAssign.jsx'
-import { Button, Check, TextField } from '../../components/ui.jsx'
+import { Button, Check, Row, Section, TextField } from '../../components/ui.jsx'
 import Icon from '../../components/Icon.jsx'
 
 const ui = () => useUI.getState()
@@ -154,24 +154,23 @@ export default function TrainerTemplates() {
   const open = id => ui().openSheet(close => <TemplateCard id={id} close={close} onChanged={load} />, { locked: false })
   const make = () => ui().openSheet(close => <NewTemplate close={close} onSaved={t => { load(); open(t.id) }} />, { locked: false })
   return <>
-    <div className="hdr"><button className="iconbtn" data-back="/trainer" onClick={() => nav('/trainer')} aria-label="Кабинет тренера"><Icon name="chevronLeft" /></button>
-      <div style={{ flex: 1, marginInlineStart: 12 }}><h1>Шаблоны</h1>
-        <div className="sub">{list ? `${list.length} из ${limit}` : ' '}</div></div></div>
+    <div className="hdr"><div><h1>Шаблоны</h1><div className="sub">{list?.length ? `${list.length} из ${limit}` : 'Программы для подопечных'}</div></div>
+      {!!list?.length && list.length < limit && <button className="iconbtn" aria-label="Новый шаблон" onClick={make}><Icon name="plus" /></button>}</div>
     {error && <div role="alert" className="small" style={{ color: 'var(--red)', margin: '0 0 12px', lineHeight: 1.4 }}>{error}</div>}
     {list && (list.length
-      ? <div className="list">{list.map(t => <div key={t.id} className="item" role="button" tabIndex={0} onClick={() => open(t.id)} onKeyDown={e => { if (e.key === 'Enter') open(t.id) }}>
+      ? <div className="list tc-list">{list.map(t => <div key={t.id} className="item" role="button" tabIndex={0} onClick={() => open(t.id)} onKeyDown={e => { if (e.key === 'Enter') open(t.id) }}>
         <div className="grow"><div className="tt">{t.name}</div>
           <div className="ss">{compositionLine(t.routineNames)}</div>
           {t.note && <div className="ss">{t.note}</div>}</div>
         <Icon name="chevronRight" className="chev" />
       </div>)}</div>
       : <div className="empty"><div className="ico"><Icon name="clipboard" /></div>Шаблонов пока нет. Сохраните свои рутины как шаблон и назначайте его подопечным.</div>)}
-    <div style={{ height: 12 }} />
-    {list && list.length >= limit
-      ? <div className="dim small" style={{ lineHeight: 1.4 }}>Можно хранить до {limit} шаблонов. Удалите ненужный, чтобы сделать новый.</div>
-      : <Button variant="primary" icon="plus" disabled={!list} onClick={make}>Новый шаблон</Button>}
-    <div className="dim small" style={{ marginTop: 12, lineHeight: 1.4 }}>
-      Подопечному без Telegram рутины добавляются прямо в его дневник. Подопечному из Telegram приходит предложение, он принимает его сам. {routinesCount(20)} в одном шаблоне, не больше.
-    </div>
+    {list && list.length >= limit && <div className="dim small" style={{ lineHeight: 1.4, marginTop: 12 }}>Можно хранить до {limit} шаблонов. Удалите ненужный, чтобы сделать новый.</div>}
+    {list && !list.length && <Button variant="primary" icon="plus" onClick={make}>Новый шаблон</Button>}
+    {list && <div className="dim small" style={{ lineHeight: 1.4, margin: '12px 4px 0' }}>Подопечному без Telegram рутины попадут в дневник сразу, с Telegram он примет их сам. В одном шаблоне до {routinesCount(20)}.</div>}
+    {/* The exercise library gave its tab to the cabinet: this is where a trainer finds it. */}
+    <div style={{ marginTop: 24 }}><Section>
+      <Row icon="dumbbell" iconTint="var(--grey)" title="Упражнения" subtitle="Каталог с картинками и поиском" accessory="chevron" onClick={() => nav('/library')} />
+    </Section></div>
   </>
 }

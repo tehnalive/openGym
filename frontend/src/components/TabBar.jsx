@@ -11,8 +11,7 @@ import Elapsed from './Elapsed.jsx'
 import { useConnectionTrouble } from './SyncBanner.jsx'
 import { retapTab } from '../lib/scroll-top.js'
 
-import { isReadonlyMode } from '../fork/trainer/managed-mode.js'
-import { ReadonlyTabs, ourLastTab } from '../fork/trainer/tabs.jsx'
+import { ourTabs, ourLastTab } from '../fork/trainer/tabs.jsx'
 // Module scope, not TabBar's render body. Declared inside it, `Tab` was a new function on every
 // render, so React saw a different component type each time and threw the button away and built a
 // fresh one — on a bar that is fixed on screen, and once a second for the whole of a rest. The
@@ -42,7 +41,6 @@ export default function TabBar({ onStart, onPick }) {
   const cur = loc.pathname.split('/')[1] || 'home'
   // A screen without a tab of its own lights the tab it is opened from (Muscles from both).
   const PARENT = { history: 'stats', 'structural-balance': 'stats', tools: 'stats', 'progress-photos': 'stats', measurements: 'stats', settings: 'home', checkin: 'home', muscles: 'library', trainer: 'home' }
-  if (user?.trainer) delete PARENT.trainer   // the cabinet has a tab of its own (ourLastTab)
   const parent = cur === 'muscles' && loc.state?.from === '/stats' ? 'stats' : PARENT[cur]
   const on = k => cur === k || parent === k
 
@@ -85,7 +83,7 @@ export default function TabBar({ onStart, onPick }) {
   }
   const holdEnd = () => { if (hold.current !== 'fired') { clearTimeout(hold.current); hold.current = null } }
 
-  if (isReadonlyMode()) return <ReadonlyTabs Tab={Tab} cur={cur} go={switchTab} />
+  const ours = ourTabs({ Tab, cur, path: loc.pathname, user, go: switchTab }); if (ours) return ours
   return (
     <nav id="tabbar">
       <Tab active={on('home')} icon="house" label={t('Home')} dot={trouble} onClick={() => switchTab('/home')} tour="tab-home" />

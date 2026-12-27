@@ -37,7 +37,7 @@ export default function TrainerManaged() {
     const n = ++seq.current
     trainerApi.managed(linkId).then(r => { if (n === seq.current) setRes(x => (x ? { ...x, schedule: r.schedule, compliance: r.compliance, pause: r.pause } : x)) }).catch(() => {})
   }
-  const back = () => nav('/trainer')
+  const back = () => nav('/trainer/clients')
   // A new schedule changes the plan the percentages are counted against: read them again.
   const planSheet = () => scheduleSheet({ linkId, name: res.name, schedule: res.schedule, onSaved: refresh })
   const counts = res ? (() => { const v = clientView(res.data); return `${v.workouts.length} трен., ${v.bodyweight.length} взвеш., ${v.measurements.length} замеров` })() : ''
@@ -64,7 +64,7 @@ export default function TrainerManaged() {
   })
 
   return <>
-    <div className="hdr"><button className="iconbtn" data-back="/trainer" onClick={back} aria-label="Подопечные"><Icon name="chevronLeft" /></button>
+    <div className="hdr"><button className="iconbtn" data-back="/trainer/clients" onClick={back} aria-label="Подопечные"><Icon name="chevronLeft" /></button>
       <div style={{ flex: 1, marginInlineStart: 12 }}><h1>{res?.name || 'Подопечный'}</h1>
         <div className="sub">Данные подопечного</div></div></div>
     {error && <>
@@ -78,7 +78,7 @@ export default function TrainerManaged() {
         <div className="dim small" style={{ lineHeight: 1.4, marginTop: 4 }}>В дневнике: {counts}</div>
       </div>
       <ComplianceBlock compliance={res.compliance} onSchedule={planSheet} />
-      <button className="btn primary" style={{ marginBottom: 12 }} onClick={() => openManagedDiary(res.linkId || linkId, res.name)}>Открыть дневник</button>
+      <button className="btn primary" style={{ marginBottom: 12 }} onClick={() => openManagedDiary(res.linkId || linkId, res.name, { from: '/trainer/clients' })}>Открыть дневник</button>
       <ClientLifecycle linkId={linkId} name={res.name} pause={res.pause} onPause={refresh} onArchived={back} />
       {/* Its routines: to the templates, or copied to other clients (TRAINER_MODE.md section 17). */}
       <ManagedRoutines linkId={res.linkId || linkId} />

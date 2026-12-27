@@ -1,22 +1,21 @@
 // @vitest-environment happy-dom
-// Pause and archive of a client (TG14): the cabinet, the client's settings screens, and "my trainer" on the client's side.
+// Pause and archive of a client (TG14): the client's settings screens, and "my trainer" on the client's side. The archive in
+// the list is in TrainerClients.test.jsx.
 import React, { act } from 'react'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRoot } from 'react-dom/client'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 
-const mocks = vi.hoisted(() => ({ api: vi.fn(), enter: vi.fn(() => true), enterRo: vi.fn(() => true) }))
+const mocks = vi.hoisted(() => ({ api: vi.fn() }))
 vi.mock('../../lib/api.js', async importOriginal => ({ ...(await importOriginal()), api: mocks.api }))
-vi.mock('./managed-mode.js', async importOriginal => ({ ...(await importOriginal()), enterManagedMode: mocks.enter, enterReadonlyMode: mocks.enterRo }))
 
 import { useStore } from '../../store/useStore.js'
 import { useUI } from '../../store/useUI.js'
-import TrainerHome from './TrainerHome.jsx'
 import TrainerManaged from './TrainerManaged.jsx'
 import TrainerClient from './TrainerClient.jsx'
 import TrainerSettings from './TrainerSettings.jsx'
 import { ARCHIVE_CONFIRM } from './TrainerLifecycle.jsx'
-import { isoWeekday, pauseUntil, pauseText } from './trainer.js'
+import { pauseUntil, pauseText } from './trainer.js'
 
 const mounted = []
 const flush = () => act(async () => { await new Promise(r => setTimeout(r, 0)) })
@@ -26,8 +25,8 @@ function mount(path, el) {
   const root = createRoot(host); mounted.push(root)
   const Where = () => <i data-testid="where">{useLocation().pathname}</i>
   act(() => root.render(<MemoryRouter initialEntries={[path]}><Where />
-    {el || <Routes><Route path="/trainer" element={<TrainerHome />} /><Route path="/trainer/m/:linkId" element={<TrainerManaged />} />
-      <Route path="/trainer/:linkId" element={<TrainerClient />} /><Route path="/settings" element={<b>settings</b>} /></Routes>}</MemoryRouter>))
+    {el || <Routes><Route path="/trainer/clients" element={<b>the list</b>} /><Route path="/trainer/m/:linkId" element={<TrainerManaged />} />
+      <Route path="/trainer/:linkId" element={<TrainerClient />} /></Routes>}</MemoryRouter>))
   return host
 }
 const where = host => host.querySelector('[data-testid=where]').textContent
@@ -55,19 +54,9 @@ const route = table => (path, init) => {
 }
 const calls = (method, prefix) => mocks.api.mock.calls.filter(([p, i]) => (i?.method || 'GET') === method && p.startsWith(prefix))
 const G = { history: true, measures: true, stats: true }
-const ME = (over = {}) => ({ consentVersion: 1, trainer: { enabled: true, limit: 5, clients: 3, archived: 1, invites: [], ...over }, asClient: null })
 // The clock stands inside the pause below (it ends on 15 November 2026): without this the test expires with that date.
 vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-11-05T12:00:00') })
 afterAll(() => { vi.useRealTimers() })
-const dayIso = isoWeekday()
-const CLIENTS = (over = {}) => ({ limit: 5, clients: [
-  { linkId: 'link-aaaa-1', name: 'Вася', since: '2026-10-01T00:00:00Z', grants: G, workouts: 3, lastWorkout: '2026-10-20', schedule: { days: [dayIso], time: '10:00', remind: true }, pause: null },
-  { linkId: 'link-bbbb-2', name: 'Петя', since: '2026-10-02T00:00:00Z', grants: G, workouts: 1, lastWorkout: '2026-10-21', schedule: { days: [dayIso], time: '11:00', remind: true },
-    pause: { since: '2026-11-01T00:00:00Z', until: '2026-11-15', reason: 'Отпуск' } },
-], archived: [
-  { linkId: 'link-cccc-3', name: 'Коля', managed: false, archivedAt: '2026-11-03T08:00:00Z' },
-  { linkId: 'link-mmmm-4', name: 'Мама', managed: true, archivedAt: '2026-11-02T08:00:00Z' },
-], ...over })
 
 beforeEach(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
@@ -76,92 +65,6 @@ beforeEach(() => {
   document.body.innerHTML = ''
 })
 afterEach(() => { act(() => { mounted.splice(0).forEach(r => r.unmount()) }) })
-
-describe('the cabinet', () => {
-  const base = (over = {}) => ({ 'GET /api/trainer/me': ME(), 'GET /api/trainer/clients': CLIENTS(), ...over })
-
-  it('shows a client on pause muted, with the end and the reason, and does not expect them today', async () => {
-    mocks.api.mockImplementation(route(base()))
-    const host = mount('/trainer')
-    await flush()
-    expect(host.textContent).toContain('Подопечных: 2 из 5')
-    const row = [...host.querySelectorAll('.list .item')].find(x => x.textContent.includes('Петя'))
-    expect(row.textContent).toMatch(/Пауза до 15 нояб\.? · Отпуск/)
-    expect(row.style.opacity).toBe('0.6')
-    const vasya = [...host.querySelectorAll('.list .item')].find(x => x.textContent.includes('Вася'))
-    expect(vasya.style.opacity).toBe('')
-    // "Сегодня": the one who is expected, and a muted line for the one on pause
-    const todayCard = host.querySelector('[aria-label="Сегодня"]')
-    expect(todayCard.textContent).toContain('10:00')
-    expect(todayCard.textContent).not.toContain('11:00')
-    expect(todayCard.textContent).toContain('На паузе: Петя')
-  })
-
-  it('keeps the archive closed until opened, then lists names with Вернуть, and the right buttons per kind', async () => {
-    mocks.api.mockImplementation(route(base()))
-    const host = mount('/trainer')
-    await flush()
-    expect(button(host, 'Архив (2)')).toBeTruthy()
-    expect(host.textContent).not.toContain('Коля')
-    click(button(host, 'Архив (2)'))
-    expect(host.textContent).toContain('Коля'); expect(host.textContent).toContain('Мама')
-    expect(host.textContent).toContain('Без Telegram · В архиве с 2 нояб.')
-    const kolya = [...host.querySelectorAll('.list .item')].find(x => x.textContent.includes('Коля') && x.textContent.includes('Вернуть'))
-    const mama = [...host.querySelectorAll('.list .item')].find(x => x.textContent.includes('Мама') && x.textContent.includes('Вернуть'))
-    const labels = el => [...el.querySelectorAll('button')].map(b => b.textContent)
-    expect(labels(kolya)).toEqual(['Вернуть', 'Завершить связь'])
-    expect(labels(mama)).toEqual(['Вернуть', 'Скачать данные', 'Удалить'])
-    // nothing about the archived ones is read: the archive is names only
-    expect(mocks.api.mock.calls.every(([p]) => !/link-(cccc-3|mmmm-4)/.test(p))).toBe(true)
-  })
-
-  it('brings a client back, and says the refusal in words when there is no free place', async () => {
-    let full = true
-    mocks.api.mockImplementation(route(base({
-      'POST /api/trainer/links/link-cccc-3/restore': () => (full
-        ? Object.assign(new Error('x'), { status: 409, data: { code: 'client-limit', error: 'Сейчас доступно 5 подопечных, позже появится возможность добавить больше' } })
-        : { ok: true }),
-    })))
-    const host = mount('/trainer')
-    await flush()
-    click(button(host, 'Архив (2)'))
-    const kolya = () => [...host.querySelectorAll('.list .item')].find(x => x.textContent.includes('Коля') && x.textContent.includes('Вернуть'))
-    click(button(kolya(), 'Вернуть'))
-    await flush()
-    expect(kolya().querySelector('[role=alert]').textContent).toBe('Сейчас доступно 5 подопечных, позже появится возможность добавить больше')
-    full = false
-    click(button(kolya(), 'Вернуть'))
-    await flush()
-    expect(useUI.getState().toastMsg).toContain('вернулся из архива')
-    expect(calls('POST', '/api/trainer/links/link-cccc-3/restore')).toHaveLength(2)
-    expect(JSON.parse(calls('POST', '/api/trainer/links/link-cccc-3/restore')[0][1].body).tz).toBeTruthy()
-  })
-
-  it('downloads and deletes an archived client without Telegram, after a confirmation', async () => {
-    mocks.api.mockImplementation(route(base({
-      'GET /api/trainer/managed/link-mmmm-4/export': { app: 'zhimolost', kind: 'managed-client-export', name: 'Мама', data: { workouts: [] } },
-      'DELETE /api/trainer/managed/link-mmmm-4': { ok: true },
-    })))
-    const host = mount('/trainer')
-    await flush()
-    click(button(host, 'Архив (2)'))
-    const mama = () => [...host.querySelectorAll('.list .item')].find(x => x.textContent.includes('Мама') && x.textContent.includes('Вернуть'))
-    click(button(mama(), 'Скачать данные'))
-    await flush()
-    expect(calls('GET', '/api/trainer/managed/link-mmmm-4/export')).toHaveLength(1)
-    click(button(mama(), 'Удалить'))
-    expect(calls('DELETE', '/api/trainer/managed/link-mmmm-4')).toHaveLength(0)
-    await answer('Удалить навсегда')
-    expect(calls('DELETE', '/api/trainer/managed/link-mmmm-4')).toHaveLength(1)
-  })
-
-  it('has no archive section when the archive is empty', async () => {
-    mocks.api.mockImplementation(route(base({ 'GET /api/trainer/clients': CLIENTS({ archived: [] }) })))
-    const host = mount('/trainer')
-    await flush()
-    expect(host.textContent).not.toContain('Архив')
-  })
-})
 
 describe('the settings of a client with Telegram', () => {
   const data = (over = {}) => ({ linkId: 'link-aaaa-1', name: 'Вася', since: '2026-10-01T00:00:00Z', grants: G, pause: null, data: { unit: 'kg', workouts: [], customEx: [] }, ...over })
@@ -218,11 +121,10 @@ describe('the settings of a client with Telegram', () => {
     expect(card.querySelector('[role=alert]').textContent).toBe('Пауза не может быть дольше года')
   })
 
-  it('archives only after a confirmation that says what happens, then goes back to the cabinet', async () => {
+  it('archives only after a confirmation that says what happens, then goes back to the list', async () => {
     mocks.api.mockImplementation(route({
       'GET /api/trainer/clients/link-aaaa-1/data': data(),
       'POST /api/trainer/links/link-aaaa-1/archive': { ok: true, archivedAt: '2026-11-03T08:00:00Z' },
-      'GET /api/trainer/me': ME(), 'GET /api/trainer/clients': CLIENTS({ archived: [] }),
     }))
     const host = mount('/trainer/link-aaaa-1')
     await flush()
@@ -234,7 +136,7 @@ describe('the settings of a client with Telegram', () => {
     expect(ARCHIVE_CONFIRM).toBe('Место освободится. Данные подопечного сохранятся, ваш доступ закроется до возврата из архива.')
     expect(calls('POST', '/api/trainer/links/link-aaaa-1/archive')).toHaveLength(1)
     await flush()
-    expect(where(host)).toBe('/trainer')
+    expect(where(host)).toBe('/trainer/clients')
   })
 })
 
@@ -243,7 +145,6 @@ describe('the data screen of a client without Telegram', () => {
     mocks.api.mockImplementation(route({
       'GET /api/trainer/managed/link-mmmm-1': { linkId: 'link-mmmm-1', name: 'Мама', note: '', managed: true, rev: 1, pause: { since: 'x', until: null }, data: { unit: 'kg', workouts: [], bodyweight: [], measurements: [] } },
       'POST /api/trainer/links/link-mmmm-1/archive': { ok: true },
-      'GET /api/trainer/me': ME(), 'GET /api/trainer/clients': CLIENTS({ archived: [] }),
     }))
     const host = mount('/trainer/m/link-mmmm-1')
     await flush()
@@ -253,7 +154,7 @@ describe('the data screen of a client without Telegram', () => {
     await answer('В архив')
     expect(calls('POST', '/api/trainer/links/link-mmmm-1/archive')).toHaveLength(1)
     await flush()
-    expect(where(host)).toBe('/trainer')
+    expect(where(host)).toBe('/trainer/clients')
   })
 })
 
@@ -300,30 +201,6 @@ describe('review of the pause and archive screens', () => {
     const chip = text => [...host.querySelectorAll('[aria-label="Причина паузы"] button')].find(b => b.textContent === text)
     expect(chip('Травма').getAttribute('aria-pressed')).toBe('true')
     expect(chip('Отпуск').getAttribute('aria-pressed')).toBe('false')
-  })
-
-  it('sends one restore for a double tap, and shows the wait on the button', async () => {
-    let done
-    mocks.api.mockImplementation(route({ 'GET /api/trainer/me': ME(), 'GET /api/trainer/clients': CLIENTS(),
-      'POST /api/trainer/links/link-cccc-3/restore': () => new Promise(r => { done = () => r({ ok: true }) }) }))
-    const host = mount('/trainer')
-    await flush()
-    click(button(host, 'Архив (2)'))
-    const kolya = () => [...host.querySelectorAll('.list .item')].find(x => x.textContent.includes('Коля'))
-    const tap = button(kolya(), 'Вернуть'); click(tap); click(tap)
-    expect(calls('POST', '/api/trainer/links/link-cccc-3/restore')).toHaveLength(1)
-    expect(button(kolya(), 'Возвращаем').disabled).toBe(true)
-    expect(button([...host.querySelectorAll('.list .item')].find(x => x.textContent.includes('Мама')), 'Вернуть').disabled).toBe(true)   // and no other restore meanwhile
-    await act(async () => { done(); await new Promise(r => setTimeout(r, 0)) })
-  })
-
-  it('says the day of the archive from the trainer\'s own day', async () => {
-    mocks.api.mockImplementation(route({ 'GET /api/trainer/me': ME(), 'GET /api/trainer/clients': CLIENTS({ archived: [
-      { linkId: 'link-cccc-3', name: 'Коля', managed: false, archivedAt: '2026-11-03T23:30:00Z', archivedOn: '2026-11-04' }] }) }))
-    const host = mount('/trainer')
-    await flush()
-    click(button(host, 'Архив (1)'))
-    expect(host.textContent).toMatch(/В архиве с 4 нояб/)
   })
 })
 

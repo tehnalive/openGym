@@ -14,7 +14,8 @@ const click = el => act(() => { el.dispatchEvent(new MouseEvent('click', { bubbl
 const flush = () => act(async () => { await new Promise(r => setTimeout(r, 0)) })
 const day = label => box.querySelector(`[aria-label="${label}"]`)
 const chip = text => [...box.querySelectorAll('.chip')].find(b => b.textContent === text)
-const pressed = () => [...box.querySelectorAll('.sched-day')].filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.textContent)
+const pressed = () => [...box.querySelectorAll('.sched-day')].filter(b => b.getAttribute('aria-pressed') === 'true').map(b => b.firstChild.textContent)
+const timesShown = () => [...box.querySelectorAll('.sched-day small')].map(x => x.textContent)
 const val = label => box.querySelector(`[aria-label="${label}"][role=status]`).textContent
 const more = label => click(box.querySelector(`[aria-label="Больше: ${label}"]`))
 const less = label => click(box.querySelector(`[aria-label="Меньше: ${label}"]`))
@@ -38,7 +39,7 @@ describe('the schedule sheet', () => {
   it('names the client, and has no native date or time field', () => {
     open(null)
     expect(box.querySelector('h3').textContent).toBe('Расписание: Мария')
-    expect(box.textContent).toContain('В какие дни приходит.')
+    expect(box.textContent).toContain('По каким дням занятия')
     expect(box.querySelector('input')).toBeNull()
   })
 
@@ -81,13 +82,13 @@ describe('the schedule sheet', () => {
     open(null)
     const sw = () => box.querySelector('[role=switch]')
     expect(sw().disabled).toBe(true)
-    expect(box.textContent).toContain('Напоминать утром в день занятия')
-    expect(box.textContent).not.toContain('Напомню в')
+    expect(box.textContent).toContain('Напоминать в день занятия')
+    expect(box.textContent).not.toMatch(/В \d\d:\d\d\./)
     click(day('Среда'))
     expect(sw().disabled).toBe(false)
-    expect(box.textContent).toContain('Напомню в 08:00')
+    expect(box.textContent).toContain('В 08:00. ')
     click(chip('18:00'))
-    expect(box.textContent).toContain('Напомню в 17:00')
+    expect(box.textContent).toContain('В 17:00. ')
     click(sw()); expect(sw().getAttribute('aria-checked')).toBe('true')
     click(chip('Очистить')); expect(sw().getAttribute('aria-checked')).toBe('false')
     expect(remindAt('')).toBe('08:00'); expect(remindAt('09:30')).toBe('08:30'); expect(remindAt('00:20')).toBe('00:00')
@@ -103,6 +104,31 @@ describe('the schedule sheet', () => {
     expect(b.days).toEqual([1, 3, 5]); expect(b.time).toBe('18:00'); expect(b.remind).toBe(true)
     expect(saved).toEqual({ days: [1, 3, 5], time: '18:00', remind: true })
     expect(closed).toHaveBeenCalled()
+  })
+
+  it('gives a day a time of its own, shows it on the day, and sends only what differs', async () => {
+    mocks.api.mockResolvedValue({ schedule: { days: [1, 3, 6], time: '18:00', remind: false, times: { 6: '10:00' } } })
+    open({ days: [1, 3], time: '18:00', remind: false })
+    const whose = text => [...box.querySelectorAll('[aria-label="Для какого дня"] button')].find(b => b.textContent === text)
+    click(day('Суббота'))
+    expect(timesShown()).toEqual(['18:00', '18:00', '18:00'])
+    click(whose('Сб')); click(chip('10:00'))
+    expect(timesShown()).toEqual(['18:00', '18:00', '10:00'])
+    expect(box.textContent).toContain('За час до занятия. ')   // no single clock time to name any more
+    click(whose('Ср')); click(chip('18:00'))                   // the same as every day: nothing of its own
+    click([...box.querySelectorAll('button')].find(b => b.textContent === 'Сохранить'))
+    await flush()
+    expect(body()).toMatchObject({ days: [1, 3, 6], time: '18:00', times: { 6: '10:00' } })
+  })
+
+  it('a time for every day takes the single ones away, and a day taken out takes its own with it', async () => {
+    mocks.api.mockResolvedValue({ schedule: null })
+    open({ days: [1, 6], time: '18:00', times: { 6: '10:00' }, remind: false })
+    expect(timesShown()).toEqual(['18:00', '10:00'])
+    click(day('Суббота')); click([...box.querySelectorAll('button')].find(b => b.textContent === 'Сохранить')); await flush()
+    expect('times' in body()).toBe(false)
+    click(day('Суббота')); expect(timesShown()).toEqual(['18:00', '10:00'])   // back with the time it had
+    click(chip('19:00')); expect(timesShown()).toEqual(['19:00', '19:00'])
   })
 
   it('cancels without a request, and shows a refusal without closing', async () => {

@@ -9,8 +9,9 @@
 import { useMemo, useSyncExternalStore } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useStore } from '../../store/useStore.js'
-import { diaryGrants, managedInfo, readonlyCompliance, subscribeCompliance } from './managed-mode.js'
+import { diaryGrants, readonlyCompliance, subscribeCompliance } from './managed-mode.js'
 import { clientView, workoutRows } from './trainer.js'
+import { isoOf, longDateText } from './calendar.js'
 import { fmtDate, fmtNum } from '../../lib/format.ts'
 import { History, Measures, Muscles, WorkoutCard } from './TrainerClient.jsx'
 import Icon from '../../components/Icon.jsx'
@@ -25,20 +26,19 @@ function useView() {
 }
 
 function Header({ title, sub }) {
-  return <div className="hdr"><div><h1>{title}</h1><div className="sub">{sub}</div></div></div>
+  return <div className="hdr"><div><h1>{title}</h1>{sub && <div className="sub">{sub}</div>}</div></div>
 }
 
 export function ReadonlyHome() {
   const nav = useNavigate()
   const view = useView()
   const grants = diaryGrants()
-  const name = managedInfo()?.name || 'подопечного'
   const rows = useMemo(() => workoutRows(view).slice(0, 3), [view])
   const weights = [...view.bodyweight].filter(b => b?.d).sort((a, b) => (a.d < b.d ? 1 : -1))
   const last = weights[0]
   const compliance = useSyncExternalStore(subscribeCompliance, readonlyCompliance)
   return <>
-    <Header title={'Профиль: ' + name} sub="Вы в режиме тренера · только чтение" />
+    <Header title="Сводка" sub={longDateText(isoOf(new Date()))} />
     {grants.history && <ComplianceBlock compliance={compliance} />}
     <div className="card" style={{ marginBottom: 12 }}>
       <div className="tt" style={{ marginBottom: 6 }}>Последние тренировки</div>
@@ -61,7 +61,7 @@ export function ReadonlyHome() {
 export function ReadonlyHistory() {
   const view = useView()
   return <>
-    <Header title="История" sub={'Дневник: ' + (managedInfo()?.name || '')} />
+    <Header title="История" />
     {diaryGrants().history ? <History view={view} /> : <Closed />}
   </>
 }
@@ -69,7 +69,7 @@ export function ReadonlyHistory() {
 export function ReadonlyMeasures() {
   const view = useView()
   return <>
-    <Header title="Вес и замеры" sub={'Дневник: ' + (managedInfo()?.name || '')} />
+    <Header title="Вес и замеры" />
     {diaryGrants().measures ? <Measures view={view} /> : <Closed />}
   </>
 }
@@ -77,7 +77,7 @@ export function ReadonlyMeasures() {
 export function ReadonlyStats() {
   const view = useView()
   return <>
-    <Header title="Статистика" sub={'Дневник: ' + (managedInfo()?.name || '')} />
+    <Header title="Статистика" />
     {diaryGrants().stats ? <Muscles view={view} /> : <Closed />}
   </>
 }

@@ -19,6 +19,7 @@ vi.mock('./managed-mode.js', async importOriginal => ({
 import { useStore } from '../../store/useStore.js'
 import TabBar from '../../components/TabBar.jsx'
 import { ReadonlyHome, ReadonlyHistory, ReadonlyMeasures, ReadonlyStats } from './ReadonlyDiary.jsx'
+import { isoOf, longDateText } from './calendar.js'
 import { EXDB } from '../../lib/exercises.ts'
 
 const exId = EXDB.find(e => e.bp !== 'cardio' && e.tg && !e.hd).id
@@ -47,11 +48,11 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); host.remove() })
 
 describe('a Telegram client\'s diary read only', () => {
-  it('says whose profile it is and that nothing can be changed, and shows what was opened', async () => {
+  it('is a summary of what was opened, with no greeting (whose it is and "read only" stand in the bar)', async () => {
     mount()
     await flush()
-    expect(host.querySelector('.hdr h1').textContent).toBe('Профиль: Мария')
-    expect(host.querySelector('.hdr .sub').textContent).toBe('Вы в режиме тренера · только чтение')
+    expect(host.querySelector('.hdr h1').textContent).toBe('Сводка')
+    expect(host.querySelector('.hdr .sub').textContent).toBe(longDateText(isoOf(new Date())))
     expect(host.textContent).toContain('Верх')
     expect(host.textContent).not.toMatch(/Привет|Hi /)
   })
@@ -90,12 +91,12 @@ describe('a Telegram client\'s diary read only', () => {
     mocks.grants = { history: true, measures: true, stats: true }
     mount()
     await flush()
-    expect(tabs()).toEqual(['Home', 'История', 'Stats', 'Замеры', 'К подопечным'])
+    expect(tabs()).toEqual(['Home', 'История', 'Stats', 'Замеры', 'Кабинет'])
     mocks.grants = { history: false, measures: true, stats: false }
     act(() => root.unmount()); root = createRoot(host)
     mount()
     await flush()
-    expect(tabs()).toEqual(['Home', 'Замеры', 'К подопечным'])
+    expect(tabs()).toEqual(['Home', 'Замеры', 'Кабинет'])
     click([...host.querySelectorAll('#tabbar button')].pop())
     await flush()
     expect(mocks.leave).toHaveBeenCalledTimes(1)

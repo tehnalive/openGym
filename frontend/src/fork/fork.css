@@ -24,12 +24,72 @@ html[data-kbmode="top"] .sheet:has(.picker-search),html[data-kbmode="top"] .shee
   bottom:auto;top:calc(var(--kb-vv-top,0px) + var(--sat) + 8px);
   max-height:calc(var(--kb-vv-h,100dvh) - var(--sat) - 16px)}
 
-/* A client's diary opened by the trainer (trainer/ManagedBar.jsx): a thin, quiet strip pinned under the status
-   bar. Neutral surface and a soft accent edge, so it reads in both themes without shouting. The way back is the last tab. */
-.managed-bar{position:fixed;left:0;right:0;top:var(--sat);z-index:45;display:flex;align-items:baseline;gap:8px;padding:5px var(--pad);
-  background:var(--surface);color:var(--label);border-bottom:1px solid var(--sep);box-shadow:inset 3px 0 0 var(--acc)}
-.managed-bar strong{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
-.managed-bar-sub{font-size:12px;color:var(--label-2);white-space:nowrap}
+/* A client's diary opened by the trainer (trainer/ManagedBar.jsx): whose it is, pinned under the status bar, and with a tap
+   the list of the others. Tinted, so that writing into somebody else's diary never looks like writing into one's own. */
+.managed-bar{position:fixed;left:0;right:0;top:var(--sat);z-index:45;display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:4px var(--pad);
+  background:var(--surface);color:var(--label);border-bottom:1px solid var(--sep);text-align:start}
+.managed-bar::before{content:'';position:absolute;inset:0;background:var(--acc-soft);pointer-events:none}
+.managed-bar>*{position:relative}
+.managed-bar:active{background:var(--surface-2)}
+.managed-bar strong{font-size:var(--fs-subhead);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.managed-bar .icn{font-size:12px;color:var(--label-2);flex:none}
+.managed-bar-sub{margin-inline-start:auto;font-size:var(--fs-caption);color:var(--label-2);white-space:nowrap}
+.hdr .managed-note{color:var(--label);margin-top:4px}
+/* "your year" is told to the one who trained, not to the trainer */
+[data-diary] .wr-home{display:none}
+
+/* The trainer's cabinet (trainer/TrainerCalendar.jsx, TrainerClients.jsx, CalendarStrip.jsx): the app's own cards and rows.
+   The marks on a day are those of openGym's calendar (index.css .cal-d i). */
+.tc-card{padding:8px;margin-bottom:0}
+.tc-card + .card{margin-top:12px}
+.tc-cal-h{display:flex;align-items:center;gap:4px;padding-inline-start:8px;margin-bottom:4px}
+.tc-title{display:flex;align-items:center;gap:6px;min-height:44px;font-size:var(--fs-body);font-weight:600;letter-spacing:var(--ls-body);text-align:start}
+.tc-title .icn{font-size:13px;color:var(--label-2);transition:transform var(--fast) var(--ease)}
+.tc-title[aria-expanded="true"] .icn{transform:rotate(180deg)}
+.tc-cal-h .tc-title{flex:1}
+.tc-cal-h .iconbtn{background:none}
+.tc-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.tc-wd{text-align:center;font-size:var(--fs-caption);font-weight:500;color:var(--label-2);padding-bottom:4px}
+.tc-day{display:flex;flex-direction:column;align-items:center;gap:4px;height:52px;padding-top:4px;border-radius:10px;transition:background var(--fast)}
+.tc-day:active{background:var(--press-fill)}
+.tc-day:disabled{opacity:.32}
+.tc-day b{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;font-size:var(--fs-body);font-weight:400;font-variant-numeric:tabular-nums}
+.tc-day.out b{color:var(--label-3)}
+.tc-day.today b{color:var(--acc-ink);font-weight:600}
+.tc-day.on b{background:var(--acc);color:var(--on-acc);font-weight:600}
+.tc-dots{display:flex;align-items:center;gap:3px;height:6px}
+.tc-dots i,.tc-legend i{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--label-3)}
+.tc-dots i.done,.tc-legend i.done{background:var(--acc)}
+.tc-dots i.missed,.tc-legend i.missed{background:transparent;box-shadow:inset 0 0 0 1.3px var(--label-2)}
+.tc-dots em{font-size:var(--fs-caption2);font-style:normal;font-weight:600;line-height:1;color:var(--label-2)}
+.tc-legend{display:flex;flex-wrap:wrap;justify-content:center;gap:4px 16px;padding:8px 0 4px;font-size:var(--fs-caption);color:var(--label-2)}
+.tc-legend i{margin-inline-end:6px}
+.tc-h{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:32px;margin:20px 4px 8px}
+.tc-h h2{font-size:var(--fs-title3);font-weight:600;letter-spacing:-.021em}
+.tc-h .btn{margin-inline-end:-14px}
+.hdr + section > .tc-h{margin-top:0}
+#app .tc-list,#app .tc-running{display:flex;flex-direction:column}
+.tc-running{margin-bottom:16px}
+.tc-row.off .grow,.tc-row.off .tc-time,.tc-row.off .sp-avatar{opacity:.55}
+.tc-time{flex:none;width:44px;font-size:var(--fs-callout);font-weight:600;font-variant-numeric:tabular-nums}
+.tc-row .btn{flex:none}
+/* a long name gives way: one line by the clock, two in the list of clients (the whole name is the title of its sheet) */
+.tc-list .tt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tc-list.clients .tt{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+@media (max-width:359px){.tc-time + .sp-avatar{display:none}}
+.tc-ok{flex:none;font-size:var(--fs-callout);color:var(--green-ink)}
+.item .ss.tc-warn{color:var(--orange-ink)}
+.tc-pct{flex:none;display:flex;flex-direction:column;align-items:flex-end;font-variant-numeric:tabular-nums}
+.tc-pct b{font-size:var(--fs-callout);font-weight:600}
+.tc-pct small{font-size:var(--fs-caption2);color:var(--label-2)}
+/* the present minute, before the first session still to come */
+.tc-now{display:flex;align-items:center;gap:8px;height:12px;padding-inline-start:12px;font-size:var(--fs-caption);font-weight:600;color:var(--acc-ink);font-variant-numeric:tabular-nums}
+.tc-now::after{content:'';flex:1;height:1px;background:var(--acc)}
+.tc-none{display:flex;align-items:center;justify-content:space-between;min-height:44px;padding:0 4px}
+.tc-none .btn{margin-inline-end:-14px}
+.tc-away{margin:12px 4px 0;line-height:1.4}
+.sheet .tc-cal{margin:0 -8px}
+.tc-hint{margin-top:8px;line-height:1.4}
 
 /* The trainer's schedule sheet (trainer/TrainerSchedule.jsx): seven day buttons in one row, chips for the time,
    a stepper pair for any other time. Every control is at least 40px high for a thumb; colours are the app's tokens,
@@ -39,6 +99,8 @@ html[data-kbmode="top"] .sheet:has(.picker-search),html[data-kbmode="top"] .shee
 .sched-day{flex:1 1 0;min-width:0;height:44px;border-radius:12px;background:var(--surface-2);color:var(--label);font-size:15px;font-weight:500;
   transition:background var(--fast),color var(--fast)}
 .sched-day.on{background:var(--acc);color:var(--on-acc);font-weight:600}
+.sched-day small{display:block;font-size:var(--fs-caption2);font-weight:500;line-height:1.1;font-variant-numeric:tabular-nums}
+.sched-h{margin:16px 0 4px;font-size:var(--fs-subhead)}
 .sched .chips{padding-left:0;padding-right:0;margin:0 -2px}
 .sched .chip{min-height:40px;display:inline-flex;align-items:center;background:var(--surface-2);text-transform:none}
 .sched .chip.on{background:var(--acc);color:var(--on-acc)}

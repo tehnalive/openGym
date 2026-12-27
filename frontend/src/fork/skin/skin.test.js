@@ -29,7 +29,7 @@ describe('the name in the app', () => {
     const { t, tn, _setLangState } = await import('../../lib/i18n-core.ts?skin')
     const { default: ru } = await import('../../locales/ru.js')
     _setLangState('ru', ru, null, null)
-    expect(t('Made with openGym')).toContain(NAME)
+    expect(t('Made with openGym')).toBe('Сделано в Жимолости')
     expect(t('Reload openGym')).not.toContain('openGym')
     expect(t('New fallback for openGym')).toBe('New fallback for ' + NAME)
     expect(t('Hi {0}', 'openGym')).toContain('openGym')

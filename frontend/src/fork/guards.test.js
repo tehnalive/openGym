@@ -19,4 +19,4 @@ it('no source file has a lookbehind, which would keep the app from starting on a
     .some(l => !/^\s*(\/\/|\*|\/\*)/.test(l) && /\(\?<[=!]/.test(l)))
   expect(files.length).toBeGreaterThan(300)
   expect(found).toEqual([])
-})
+}, 30000)   // some 700 files, read while the other tests load theirs

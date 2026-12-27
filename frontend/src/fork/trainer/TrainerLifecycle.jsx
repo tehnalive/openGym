@@ -1,6 +1,6 @@
-// Pause and archive of one client, on the client's settings screen in the cabinet (TG14). Russian only, like the
+// Pause and archive of one client: a sheet from the cabinet's list, and the client's own page (TG14). Russian only, like the
 // other trainer screens. Pause: the place and the access stay, no reminders. Archive: the place is freed and the
-// access closes until the client is brought back (the archive list is in TrainerHome).
+// access closes until the client is brought back (the archive is under the list, TrainerClients.jsx).
 import { useState } from 'react'
 import { useUI } from '../../store/useUI.js'
 import { trainerApi, errorText, PAUSE_PRESETS, PAUSE_REASONS, pauseUntil, pauseText } from './trainer.js'

@@ -9,7 +9,8 @@
      - an answer that comes back after that happened is dropped, and the window asks to sign in again.
    In an ordinary browser none of this runs: api() is openGym's own and the state is as openGym made it. */
 import { api as request } from '../lib/api.js'
-import { t } from '../lib/i18n.js'
+import { t, setLang, baseLang } from '../lib/i18n.js'
+import { effectiveLang } from '../lib/default-lang.js'
 import { MOBILE } from '../lib/mobile.js'
 import { DEMO } from '../lib/demo.js'
 import { isTelegramLaunch, loadTelegram, prepareTelegram, telegramError } from './telegram.js'
@@ -17,6 +18,12 @@ import { capturePendingShare } from './plan-link.js'
 
 const ANOTHER = 'В другой вкладке изменился аккаунт. Повторите вход через Telegram.'
 const LEFT = 'Вы вышли из дневника. Для продолжения повторите вход через Telegram.'
+// The words of the first screen, before it is drawn: on a phone new to the app it opened in English for a moment, and a
+// sheet made in that moment (what's new) stayed English. As App.jsx sets it; a slow connection does not wait for it.
+const languageOf = ({ S, config }) => {
+  const l = effectiveLang(S, config), b = baseLang(l)
+  return setLang(l, S.enParens?.[b] ?? true, S.enOnly?.[b] === true)
+}
 const DIARY = /^\/api\/data(\/rev)?(\?|$)/
 
 const telegram = (status, message = '') => ({ telegram: { status, message } })
@@ -97,6 +104,7 @@ export function telegramStore(set, get, inner) {
       await get().adoptProfile(async () => false, { alwaysAsk: true })
       still()
       await get().loadConfig()
+      await Promise.race([languageOf(get()), new Promise(r => setTimeout(r, 2000))])
       still()
       set(telegram('ready'))
       store.finishBoot()

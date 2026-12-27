@@ -13,6 +13,7 @@ vi.mock('./managed-mode.js', async importOriginal => ({
   leaveManagedMode: mocks.leave,
 }))
 
+import { useStore } from '../../store/useStore.js'
 import { useUI } from '../../store/useUI.js'
 import ManagedSettings from './ManagedSettings.jsx'
 
@@ -32,11 +33,21 @@ afterEach(() => { act(() => root.unmount()); host.remove() })
 
 describe('the settings of a client\'s diary', () => {
   it('has the unit and the data of the client, and nothing of the account', () => {
-    expect(host.textContent).toContain('Режим тренера · дневник: Мама')
+    expect(host.querySelector('.hdr .sub').textContent).toBe('Дневник ведёте вы')
     expect(host.textContent).toContain('Единицы веса')
     expect(button('Скачать данные подопечного')).toBeTruthy()
     expect(button('Удалить подопечного')).toBeTruthy()
     expect(host.textContent).not.toMatch(/Passkey|Telegram-аккаунт|Выйти|Coach|Уведомления/)
+  })
+
+  it('switches openGym\'s question about the weight before a workout, for this diary', () => {
+    const sw = () => host.querySelector('[aria-label="Спрашивать вес перед тренировкой"]')
+    act(() => useStore.setState(s => ({ S: { ...s.S, weighIn: false } })))   // as the server makes a new diary
+    expect(sw().getAttribute('aria-checked')).toBe('false')
+    click(sw())
+    expect(useStore.getState().S.weighIn).toBe(true); expect(sw().getAttribute('aria-checked')).toBe('true')
+    click(sw())
+    expect(useStore.getState().S.weighIn).toBe(false)
   })
 
   it('downloads the copy of this client only', async () => {

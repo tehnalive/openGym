@@ -14,6 +14,16 @@ it('leaves names that only contain the word alone, and brands every other place 
   expect(brandText(undefined)).toBe(undefined)
 })
 
+it('declines the name after a Russian preposition', async () => {
+  vi.stubEnv('VITE_APP_NAME', 'Жимолость')
+  const { brandText } = await import('./brand.js')
+  expect(brandText('Твой {0} в openGym готов')).toBe('Твой {0} в Жимолости готов')
+  expect(brandText('Уведомления для openGym, вопрос из openGym')).toBe('Уведомления для Жимолости, вопрос из Жимолости')
+  expect(brandText('Что читает openGym')).toBe('Что читает Жимолость')
+  expect(brandText('Тренировка с openGym')).toBe('Тренировка с Жимолостью')
+  expect(brandText('Приложение «openGym»')).toBe('Приложение «Жимолость»')
+})
+
 it('without the name of the fork the app is openGym, word for word', async () => {
   vi.stubEnv('VITE_APP_NAME', '')
   const { APP_NAME, brandText } = await import('./brand.js')

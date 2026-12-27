@@ -34,13 +34,14 @@ describe('the last tab', () => {
     expect(host.querySelector('[data-testid=where]').textContent).toBe('/trainer')
   })
 
-  it('is the only one lit in the cabinet, also on the page of one client', () => {
-    // Upstream's trainer screen sits under Home and lights that tab; the fork's cabinet has a tab of its own.
+  it('gives way in the cabinet to a bar of its own: its pages, and the way back to the own diary', () => {
     useStore.setState({ user: { id: 'u1', name: 'Ирина', trainer: true } })
-    for (const at of ['/trainer', '/trainer/abc12345', '/trainer/templates']) {
-      act(() => root.render(<MemoryRouter key={at} initialEntries={[at]}><TabBar onStart={() => {}} /></MemoryRouter>))
-      const lit = [...host.querySelectorAll('#tabbar button.on')].map(b => b.textContent.trim())
-      expect(lit, at).toEqual(['Кабинет'])
+    for (const [at, lit] of [['/trainer', 'Расписание'], ['/trainer/clients', 'Подопечные'], ['/trainer/abc12345', 'Подопечные'], ['/trainer/m/abc12345', 'Подопечные'], ['/trainer/templates', 'Шаблоны']]) {
+      act(() => root.render(<MemoryRouter key={at} initialEntries={[at]}><Where /><TabBar onStart={() => {}} /></MemoryRouter>))
+      expect(labels(), at).toEqual(['Расписание', 'Подопечные', 'Шаблоны', 'Мой дневник'])
+      expect([...host.querySelectorAll('#tabbar button.on')].map(b => b.textContent.trim()), at).toEqual([lit])
     }
+    act(() => { [...host.querySelectorAll('#tabbar button')].at(-1).dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+    expect(host.querySelector('[data-testid=where]').textContent).toBe('/home')
   })
 })

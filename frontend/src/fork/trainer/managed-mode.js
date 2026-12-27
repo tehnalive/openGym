@@ -21,6 +21,9 @@
 
 const FLAG = 'gym_as'
 const NOTICE = 'gym_as_notice'
+// The clients as the cabinet last listed them (cabinet.js): it draws them at once on the way back, and in a client's
+// diary they are the list to switch to. The list only, for as long as the tab lives; never a client's document.
+export const LIST = 'gym_as_list'
 export const MANAGED_PREFIX = id => `m:${id}:`
 const ID_RE = /^[A-Za-z0-9_-]{8,32}$/
 // Telegram's own script keeps its launch parameters in sessionStorage under these names; they are not the
@@ -65,11 +68,16 @@ function parseFlag(raw) {
         lang: typeof v.lang === 'string' && /^[A-Za-z-]{2,10}$/.test(v.lang) ? v.lang : '',
         // What the client opened for the trainer; only a read only diary has it.
         ...(kind === 'readonly' ? { grants: cleanGrants(v.grants) } : {}),
+        ...(PLACES.includes(v.from) ? { from: v.from } : {}),
+        ...(v.start === true && kind === 'managed' ? { start: true } : {}),
       }
     }
   } catch { /* no flag */ }
   return null
 }
+
+// The cabinet's two pages a diary is opened from, and goes back to.
+const PLACES = ['/trainer', '/trainer/clients']
 
 const baseOf = loc => {
   const path = ((loc && loc.pathname) || '/').replace(/[\\/]+/g, '/')
@@ -88,7 +96,8 @@ export function detect(win) {
   if (asId) {
     // The parameter is only a way in: it comes off the address so a reload or a shared link does not carry it.
     try {
-      if (found) ss.setItem(FLAG, JSON.stringify(found))
+      // Starting a workout is for this load alone: a page loaded again only opens the diary.
+      if (found) ss.setItem(FLAG, JSON.stringify({ ...found, start: undefined }))
       const url = new URL(win.location.href)
       url.searchParams.delete('as')
       win.history.replaceState(win.history.state, '', url.pathname + url.search + url.hash)
@@ -100,34 +109,43 @@ export function detect(win) {
 /** The language a diary opened by the trainer is shown in: the trainer's, carried in the flag; else what the app would pick. */
 export const shownLang = (i, fallback) => (i && i.lang) || fallback
 
-/** From the cabinet: open this client's diary in the app. `lang` is the trainer's own interface language, worked out
- *  in the trainer's world before leaving it: the diary is shown in it, and neither the client's document nor the
- *  trainer's settings are written with it. */
-export function enterManagedMode(id, name, lang, win = window) {
-  if (!ID_RE.test(String(id))) return false
-  try { win.sessionStorage.setItem(FLAG, JSON.stringify({ id, name: String(name || '').slice(0, 40), lang: typeof lang === 'string' ? lang : '' })) } catch { return false }
-  win.location.assign(baseOf(win.location) + '?as=' + encodeURIComponent(id) + '#/home')
+function enter(flag, { from, start }, win) {
+  if (!ID_RE.test(String(flag.id))) return false
+  const more = { ...(PLACES.includes(from) ? { from } : {}), ...(start ? { start: true } : {}) }
+  try { win.sessionStorage.setItem(FLAG, JSON.stringify({ ...flag, name: String(flag.name || '').slice(0, 40), lang: typeof flag.lang === 'string' ? flag.lang : '', ...more })) } catch { return false }
+  win.location.assign(baseOf(win.location) + '?as=' + encodeURIComponent(flag.id) + '#/home')
   return true
 }
 
-/** From the cabinet: open a client who signed in with Telegram, read only, as the app. `grants` is what the client opened. */
-export function enterReadonlyMode(id, name, lang, grants, win = window) {
-  if (!ID_RE.test(String(id))) return false
-  const flag = { id, name: String(name || '').slice(0, 40), kind: 'readonly', lang: typeof lang === 'string' ? lang : '', grants: cleanGrants(grants) }
-  try { win.sessionStorage.setItem(FLAG, JSON.stringify(flag)) } catch { return false }
-  win.location.assign(baseOf(win.location) + '?as=' + encodeURIComponent(id) + '#/home')
-  return true
+/** From the cabinet, or from another client's diary: open this client's diary in the app. `lang` is the trainer's own
+ *  interface language, worked out in the trainer's world before leaving it: the diary is shown in it, and neither the
+ *  client's document nor the trainer's settings are written with it. `more`: `from`, the page of the cabinet to go back
+ *  to, and `start`, to press Start once the diary is there (takeStart). */
+export const enterManagedMode = (id, name, lang, win = window, more = {}) => enter({ id, name, lang }, more, win)
+
+/** The same for a client who signed in with Telegram, read only. `grants` is what the client opened. */
+export const enterReadonlyMode = (id, name, lang, grants, win = window, more = {}) =>
+  enter({ id, name, kind: 'readonly', lang, grants: cleanGrants(grants) }, { from: more.from }, win)
+
+/** Whether this page was opened to start a workout; true once. */
+export function takeStart() {
+  const start = !!info?.start
+  if (start) info = { ...info, start: undefined }
+  return start
 }
 
-/** Back to the trainer's own app. `notice` is shown once in the cabinet. */
-export function leaveManagedMode(notice, win = window) {
+/** Back to the trainer's own app: to the page of the cabinet the diary was opened from, or to the address `to`.
+ *  `notice` is shown once in the cabinet. */
+export function leaveManagedMode(notice, win = window, to = info?.from || PLACES[0]) {
   // Through the page's own sessionStorage object, whose methods the guards below do not touch for these keys.
   try { win.sessionStorage.removeItem(FLAG) } catch { /* the load below starts clean anyway for a new tab */ }
   if (notice) { try { win.sessionStorage.setItem(NOTICE, String(notice)) } catch { /* the cabinet just opens */ } }
   // A new query string makes it a real page load: a change of the hash alone would keep this JavaScript world,
   // with the diary's storage names, running.
-  win.location.assign(baseOf(win.location) + '?m=out#/trainer')
+  win.location.assign(baseOf(win.location) + '?m=out#' + to)
 }
+/** Whether this page is the trainer's own app coming back from a client's diary, not a start of it. */
+export const cameBack = (win = window) => /[?&]m=out(&|$)/.test(win.location.search)
 
 /** The line left by leaveManagedMode, once. */
 export function takeManagedNotice(win = window) {
@@ -262,6 +280,21 @@ export function scoped(real, prefix) {
 // update and the offer of a tour would greet the trainer in each of them. It is told both were through.
 const GREETED = new Map([['gym_seen_version', '9999.0.0'], ['gym_tour_v1', '{"offered":1}']])
 
+// The device's own storage, past the guard below.
+let readDevice = key => window.localStorage.getItem(key)
+
+/** The workout left running on this device in a client's diary (`id`) or in the trainer's own (no id): { start, pausedAt },
+ *  or null. It is in no document on the server, so this is the only place that knows. A past workout opened to edit it
+ *  has no clock and does not count. */
+export function runningWorkout(id) {
+  try {
+    const raw = readDevice((id ? MANAGED_PREFIX(id) : '') + 'gym_state_v1')
+    if (!raw || !raw.includes('"active":{')) return null
+    const a = JSON.parse(raw).active
+    return a && a.start > 0 && !a.editingWorkoutId && !a.backfill ? { start: a.start, pausedAt: a.pausedAt || 0 } : null
+  } catch { return null }
+}
+
 // Storage's methods are replaced on the prototype, not window.localStorage itself: every engine allows it,
 // where redefining the window's own property is not dependable (WebKit). The page's two Storage objects are
 // told apart by identity; a Storage the page makes itself would not exist (there is no constructor).
@@ -274,6 +307,7 @@ function guardStorage(win, i) {
   const prefix = MANAGED_PREFIX(i.id)
   const orig = { getItem: proto.getItem, setItem: proto.setItem, removeItem: proto.removeItem, key: proto.key, clear: proto.clear }
   const lengthDesc = Object.getOwnPropertyDescriptor(proto, 'length')
+  readDevice = k => orig.getItem.call(ls, k)
   const view = new Map()
   const viewOf = self => {
     if (self !== ls && self !== ss) return null
@@ -287,7 +321,7 @@ function guardStorage(win, i) {
     }
     return view.get(self)
   }
-  const keep = (self, k) => self === ss && (String(k) === FLAG || String(k) === NOTICE || FOREIGN.test(String(k)))
+  const keep = (self, k) => self === ss && ([FLAG, NOTICE, LIST].includes(String(k)) || FOREIGN.test(String(k)))
   proto.getItem = function (k) { const v = viewOf(this); return !v || keep(this, k) ? orig.getItem.call(this, k) : GREETED.get(String(k)) ?? v.getItem(String(k)) }
   proto.setItem = function (k, val) { const v = viewOf(this); return !v || keep(this, k) ? orig.setItem.call(this, k, val) : v.setItem(String(k), String(val)) }
   proto.removeItem = function (k) { const v = viewOf(this); return !v || keep(this, k) ? orig.removeItem.call(this, k) : v.removeItem(String(k)) }
@@ -316,4 +350,6 @@ export function installManagedGuards(win, i) {
 if (typeof window !== 'undefined') {
   info = detect(window)
   if (info) installManagedGuards(window, info)
+  // From diary to diary is a page load, not a start of the app: the boot picture skips its entrance (skin/boot.html).
+  if (info || cameBack()) document.getElementById('boot')?.setAttribute('data-quick', '')
 }

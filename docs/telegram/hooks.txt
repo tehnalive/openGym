@@ -110,10 +110,8 @@ frontend/src/components/ServerSync.jsx
   + if (inTelegram()) return useStore.getState().bootTelegram({ again: true })
 
 frontend/src/components/TabBar.jsx
-  + import { isReadonlyMode } from '../fork/trainer/managed-mode.js'
-  + import { ReadonlyTabs, ourLastTab } from '../fork/trainer/tabs.jsx'
-  + if (user?.trainer) delete PARENT.trainer   // the cabinet has a tab of its own (ourLastTab)
-  + if (isReadonlyMode()) return <ReadonlyTabs Tab={Tab} cur={cur} go={switchTab} />
+  + import { ourTabs, ourLastTab } from '../fork/trainer/tabs.jsx'
+  + const ours = ourTabs({ Tab, cur, path: loc.pathname, user, go: switchTab }); if (ours) return ours
   - <Tab active={on('library')} icon="dumbbell" label={t('Exercises')} onClick={() => switchTab('/library')} tour="tab-library" />
   + {ourLastTab({ Tab, cur, user, go: switchTab })
   + || <Tab active={on('library')} icon="dumbbell" label={t('Exercises')} onClick={() => switchTab('/library')} tour="tab-library" />}
@@ -216,6 +214,7 @@ api/test/telegram-card.test.js
 api/test/telegram-fetch-stub.mjs
 api/test/telegram-login.test.js
 api/test/telegram-notifications.test.js
+api/test/trainer-calendar.test.js
 api/test/trainer-compliance-routes.test.js
 api/test/trainer-compliance.test.js
 api/test/trainer-managed.test.js

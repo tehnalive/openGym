@@ -4,7 +4,7 @@
 import React, { act } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createRoot } from 'react-dom/client'
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
 const mocks = vi.hoisted(() => ({ api: vi.fn() }))
 vi.mock('../../lib/api.js', async importOriginal => ({ ...(await importOriginal()), api: mocks.api }))
@@ -15,7 +15,6 @@ import { useUI } from '../../store/useUI.js'
 import { EXDB } from '../../lib/exercises.ts'
 import TrainerTemplates from './TrainerTemplates.jsx'
 import TrainerManaged from './TrainerManaged.jsx'
-import TrainerHome from './TrainerHome.jsx'
 
 const strength = EXDB.filter(e => e.bp !== 'cardio' && e.tg && !e.hd)
 const A = strength[0].id, B = strength[1].id
@@ -35,13 +34,11 @@ const body = (method, path) => JSON.parse(calls(method, path).at(-1)[1].body)
 function mount(path = '/trainer/templates') {
   const host = document.createElement('div'); document.body.appendChild(host)
   const root = createRoot(host); mounted.push(root)
-  const Where = () => <i data-testid="where">{useLocation().pathname}</i>
-  act(() => root.render(<MemoryRouter initialEntries={[path]}><Where />
-    <Routes><Route path="/trainer" element={<TrainerHome />} /><Route path="/trainer/templates" element={<TrainerTemplates />} />
+  act(() => root.render(<MemoryRouter initialEntries={[path]}>
+    <Routes><Route path="/trainer/templates" element={<TrainerTemplates />} />
       <Route path="/trainer/m/:linkId" element={<TrainerManaged />} /><Route path="/settings" element={<b>settings</b>} /></Routes></MemoryRouter>))
   return host
 }
-const where = host => host.querySelector('[data-testid=where]').textContent
 // The sheet the screen opened, drawn into a box of its own.
 function sheet() {
   const s = useUI.getState().sheets.at(-1)
@@ -90,15 +87,6 @@ beforeEach(() => {
 })
 afterEach(() => { act(() => { mounted.splice(0).forEach(r => r.unmount()) }) })
 
-describe('the cabinet', () => {
-  it('has a «Шаблоны» button that opens the list', async () => {
-    mocks.api.mockImplementation(route({ 'GET /api/trainer/clients': { limit: 5, clients: [] } }))
-    const host = mount('/trainer'); await flush()
-    click(button(host, 'Шаблоны'))
-    expect(where(host)).toBe('/trainer/templates')
-  })
-})
-
 describe('the list', () => {
   it('shows each template with its routines, and says when there are none', async () => {
     mocks.api.mockImplementation(route())
@@ -124,7 +112,7 @@ describe('a new template', () => {
   it('is made from the trainer\'s own routines, in their order, without bookkeeping', async () => {
     mocks.api.mockImplementation(route({ 'POST /api/trainer/templates': { ok: true, template: TPL({ id: 'tpl-new-0001' }) } }))
     const host = mount(); await flush()
-    click(button(host, 'Новый шаблон'))
+    click(field(host, 'Новый шаблон'))
     const { host: s, closed } = sheet()
     expect(button(s, 'Сохранить').disabled).toBe(true)
     type(field(s, 'Название шаблона'), '  Ноги и спина  ')
@@ -141,9 +129,10 @@ describe('a new template', () => {
 
   it('says so when there are no routines yet', async () => {
     useStore.setState(s => ({ S: { ...s.S, routines: [] } }))
+    templates = []
     mocks.api.mockImplementation(route())
     const host = mount(); await flush()
-    click(button(host, 'Новый шаблон'))
+    click(button(host, 'Новый шаблон'))   // nothing in the list: the button is the page
     const { host: s } = sheet()
     expect(s.textContent).toContain('У вас пока нет своих рутин')
     expect(button(s, 'Сохранить').disabled).toBe(true)
@@ -152,7 +141,7 @@ describe('a new template', () => {
   it('shows the server\'s refusal and keeps the sheet', async () => {
     mocks.api.mockImplementation(route({ 'POST /api/trainer/templates': () => { throw Object.assign(new Error('x'), { status: 409, data: { error: 'Можно хранить до 50 шаблонов' } }) } }))
     const host = mount(); await flush()
-    click(button(host, 'Новый шаблон'))
+    click(field(host, 'Новый шаблон'))
     const { host: s, closed } = sheet()
     type(field(s, 'Название шаблона'), 'х'); click(check(s, 'Мои ноги'))
     click(button(s, 'Сохранить')); await flush()

@@ -8,6 +8,8 @@ import { useStore } from '../../store/useStore.js'
 import { loadOfWorkouts, muscleBalanceWindow, MUSCLE_NAME, inMuscleOrder } from '../../lib/muscles.ts'
 import { setsDone } from '../../lib/history.ts'
 import { t } from '../../lib/i18n.js'
+import { isoOf } from './calendar.js'
+import { plural } from '../plan-link.js'
 
 export const SECTIONS = [
   { key: 'history', label: 'История тренировок', short: 'История' },
@@ -50,6 +52,8 @@ export const trainerApi = {
   clients: () => call('/api/trainer/clients'),
   clientData: linkId => call('/api/trainer/clients/' + encodeURIComponent(linkId) + '/data'),
   setSchedule: (linkId, schedule) => call('/api/trainer/links/' + encodeURIComponent(linkId) + '/schedule', 'PUT', { ...schedule, tz: localTz() }),
+  // Single dates: [{ date, time } | { date, off: true } | { date, reset: true }]. A moved session is one of each.
+  setDates: (linkId, changes) => call('/api/trainer/links/' + encodeURIComponent(linkId) + '/dates', 'PUT', { changes, tz: localTz() }),
   endLink: linkId => call('/api/trainer/links/' + encodeURIComponent(linkId), 'DELETE'),
   // Pause and archive of a client: the trainer's time zone goes with them, the days are counted in it.
   pause: (linkId, { until = null, reason = '' } = {}) => call('/api/trainer/links/' + encodeURIComponent(linkId) + '/pause', 'PUT', { until, ...(reason ? { reason } : {}), tz: localTz() }),
@@ -115,15 +119,6 @@ export function muscleRows(view, days, now = Date.now()) {
     .sort((a, b) => b.load - a.load)
 }
 
-/** Days since the last workout, for the client list. null when there is none. */
-export function daysSince(iso, now = new Date()) {
-  if (!iso || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null
-  const a = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
-  const [y, m, d] = iso.split('-').map(Number)
-  return Math.max(0, Math.round((a - Date.UTC(y, m - 1, d)) / 86400000))
-}
-export const ago = n => (n === null ? 'нет тренировок' : n === 0 ? 'сегодня' : n === 1 ? 'вчера' : `${n} дн. назад`)
-
 // ---- the trainer's week: which days a client comes ----
 export const WEEKDAYS = [
   { iso: 1, short: 'Пн', long: 'Понедельник' }, { iso: 2, short: 'Вт', long: 'Вторник' }, { iso: 3, short: 'Ср', long: 'Среда' },
@@ -131,37 +126,19 @@ export const WEEKDAYS = [
   { iso: 7, short: 'Вс', long: 'Воскресенье' },
 ]
 function localTz() { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || undefined } catch { return undefined } }
-/** The ISO weekday (1 = Monday .. 7 = Sunday) of a Date. */
-export const isoWeekday = (d = new Date()) => (d.getDay() === 0 ? 7 : d.getDay())
 
-/** "Пн Ср Пт · 18:00 · напоминание", or '' for a client with no days. */
+/** "Пн Ср Пт 18:30", "Пн Ср 18:30 · Сб 12:00" when a day has a time of its own, '' for a client with no days. */
 export function scheduleText(s) {
-  if (!s || !Array.isArray(s.days) || !s.days.length) return ''
-  const days = s.days.map(d => WEEKDAYS.find(w => w.iso === d)?.short).filter(Boolean).join(' ')
-  return [days, s.time, s.remind ? 'напоминание' : ''].filter(Boolean).join(' · ')
+  const groups = []
+  for (const day of Array.isArray(s?.days) ? s.days : []) {
+    const short = WEEKDAYS.find(w => w.iso === day)?.short, time = s.times?.[day] ?? s.time ?? ''
+    if (!short) continue
+    const same = groups.find(g => g.time === time)
+    if (same) same.days.push(short)
+    else groups.push({ time, days: [short] })
+  }
+  return groups.map(g => [...g.days, g.time].filter(Boolean).join(' ')).join(' · ')
 }
-
-const byTime = (a, b) => (a.time || '99:99') < (b.time || '99:99' ) ? -1 : (a.time || '99:99') > (b.time || '99:99') ? 1 : a.name.localeCompare(b.name, 'ru')
-
-/** The date ('YYYY-MM-DD') of the next ISO weekday `iso` counted from `now`: today for today's weekday, else within the
- *  coming six days. The week of the cabinet is that window. */
-export function dateOfWeekday(iso, now = new Date()) {
-  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + ((iso - isoWeekday(now) + 7) % 7), 12)
-  return isoOf(d)
-}
-/** Whether the client's pause covers that date: it started today or before, and `until` is the last paused day (null: no end). */
-export const pausedOnDate = (c, date) => !!c.pause && (c.pause.until == null || c.pause.until >= date)
-
-/** Who is expected on this ISO weekday: [{ linkId, name, time, remind }], the booked times first, by time. A client on
- *  pause is not expected on the days the pause covers (that weekday's date counted from today), and is on the days after. */
-export function clientsOn(clients, iso, now = new Date()) {
-  const date = dateOfWeekday(iso, now)
-  return (clients || []).filter(c => c.schedule?.days?.includes(iso) && !pausedOnDate(c, date))
-    .map(c => ({ linkId: c.linkId, name: c.name, time: c.schedule.time || '', remind: !!c.schedule.remind, client: c })).sort(byTime)
-}
-
-/** The whole week for the cabinet: one entry per weekday. */
-export const weekPlan = (clients, now = new Date()) => WEEKDAYS.map(w => ({ ...w, clients: clientsOn(clients, w.iso, now) }))
 
 // ---- pause and archive of a client ----
 // A pause keeps the place and the access; the trainer is not reminded. An archive frees the place and closes the access.
@@ -170,7 +147,6 @@ export const PAUSE_PRESETS = [
 ]
 export const PAUSE_REASONS = ['Отпуск', 'Травма', 'Болезнь']
 
-const isoOf = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')
 /** The last paused day for a pause of `days` days from today (the first of them), or null for no end. */
 export function pauseUntil(days, now = new Date()) {
   if (days == null) return null
@@ -186,8 +162,6 @@ export function pauseText(pause) {
   if (!pause) return ''
   return [pause.until ? 'Пауза до ' + shortDate(pause.until) : 'Пауза', pause.reason].filter(Boolean).join(' · ')
 }
-/** The clients on pause who would otherwise be expected on this ISO weekday: for the muted line under "Сегодня". */
-export const pausedOnWeekday = (clients, iso, now = new Date()) => (clients || []).filter(c => c.schedule?.days?.includes(iso) && pausedOnDate(c, dateOfWeekday(iso, now)))
 /** "в архиве с 3 нояб.": from the trainer's day the server sends (`archivedOn`), else the date part of the time. */
 export const archivedText = iso => (iso && shortDate(iso.slice(0, 10)) ? 'В архиве с ' + shortDate(iso.slice(0, 10)) : 'В архиве')
 
@@ -196,60 +170,55 @@ export const archivedText = iso => (iso && shortDate(iso.slice(0, 10)) ? 'В а�
 // client never has a percentage of their own on any screen.
 export const PCT_GOOD = 80   // from here on green, from PCT_OK yellow (amber), below red
 export const PCT_OK = 50
-/** The theme colour of a percentage, or '' when there is none. */
-export const pctColor = pct => (pct == null ? '' : pct >= PCT_GOOD ? 'var(--green)' : pct >= PCT_OK ? 'var(--orange)' : 'var(--red)')
+/** The theme colour of a percentage (the ones made to be read as text), or '' when there is none. */
+export const pctColor = pct => (pct == null ? '' : pct >= PCT_GOOD ? 'var(--green-ink)' : pct >= PCT_OK ? 'var(--orange-ink)' : 'var(--red-ink)')
 export const pctText = pct => (pct == null ? '' : pct + '%')
 
-/** "тренировался сегодня", "тренировался вчера", "был 3 дн. назад", "ещё не тренировался". */
-export function seenText(compliance) {
-  const n = compliance ? compliance.daysSinceLast : null
-  return n == null ? 'ещё не тренировался' : n === 0 ? 'тренировался сегодня' : n === 1 ? 'тренировался вчера' : `был ${n} дн. назад`
+const daysText = n => `${n} ${plural(n, 'день', 'дня', 'дней')}`
+const lastText = n => (n == null ? 'Тренировок ещё нет' : n === 0 ? 'Тренировка сегодня' : n === 1 ? 'Тренировка вчера' : `Тренировка ${daysText(n)} назад`)
+
+/** The line under a client's name in the list: { text, warn? } (`warn`: this is why the client is under "Нужно
+ *  внимание"). A client on pause has no signal, one who keeps the history closed has no line about workouts. */
+export function clientLine(c) {
+  const k = c.compliance
+  if (c.pause) return { text: pauseText(c.pause) }
+  if (!k) return { text: 'Открыто: ' + grantsText(c.grants) }
+  if (k.attention === 'quiet') return { text: k.daysSinceLast == null ? lastText(null) : daysText(k.daysSinceLast) + ' без тренировок', warn: true }
+  if (k.attention === 'drop') return { text: `За неделю ${k.d7.pct}% плана`, warn: true }
+  return { text: lastText(k.daysSinceLast) }
 }
 
-/** What a row of the cabinet shows for a client: { pct, color, note } where `pct` is the 30 day percentage to put on the
- *  right ('' when there is none) and `note` the line about the plan when there is no percentage. null for a client whose
- *  history is closed. A client on pause has no percentage: the pause line stays instead. */
-export function rowCompliance(client) {
-  const c = client && client.compliance
-  if (!c) return null
-  const w = c.d30 || {}
-  const trained = `${w.workouts || 0} трен. за 30 дн.`
-  if (client.pause) return { pct: '', color: '', note: '', seen: seenText(c) }
-  if (w.pct != null) return { pct: pctText(w.pct), color: pctColor(w.pct), note: '', seen: seenText(c), aria: `Соблюдение плана за 30 дней: ${w.pct}%` }
-  return { pct: '', color: '', note: (c.hasSchedule ? 'пока нечего считать' : 'нет плана') + ' · ' + trained, seen: seenText(c) }
+/** The figure on the right of the row, over 30 days: how much of the plan was done, or with no days to count from how many
+ *  workouts there were. { value, unit, color, label } or null. */
+export function clientScore(c) {
+  const k = c.pause ? null : c.compliance
+  if (!k) return null
+  const pct = k.d30?.pct
+  if (pct != null) return { value: pct + '%', unit: '30 дней', color: pctColor(pct), label: `Соблюдение плана за 30 дней: ${pct}%` }
+  return k.trained30 > 0 ? { value: String(k.trained30), unit: 'за 30 дней', color: '', label: `Тренировок за 30 дней: ${k.trained30}` } : null
 }
 
-/** The clients who need a look, with the line for each: those who went quiet (longest first), then the ones whose week
- *  fell (the lowest first). A client on pause has no signal (the server sends none, and the row says so again here). */
-export function attentionItems(clients) {
-  const quiet = [], drop = []
-  for (const c of clients || []) {
-    const a = c.compliance && !c.pause ? c.compliance.attention : null
-    if (a === 'quiet') {
-      const n = c.compliance.daysSinceLast
-      quiet.push({ linkId: c.linkId, name: c.name, kind: 'quiet', days: n, text: n == null ? `${c.name}: ещё нет тренировок` : `${c.name}: нет тренировок ${n} дн.`, client: c })
-    } else if (a === 'drop') {
-      drop.push({ linkId: c.linkId, name: c.name, kind: 'drop', pct: c.compliance.d7.pct, text: `${c.name}: соблюдение за неделю упало до ${c.compliance.d7.pct}%`, client: c })
-    }
+/** { attention, rest }: who needs a look (silent the longest first, then the week that fell the lowest), and the others by name. */
+export function groupClients(clients) {
+  const signal = c => (c.pause ? null : c.compliance?.attention || null)
+  const of = (kind, by) => (clients || []).filter(c => signal(c) === kind).sort(by)
+  return {
+    attention: [
+      ...of('quiet', (a, b) => (b.compliance.daysSinceLast ?? Infinity) - (a.compliance.daysSinceLast ?? Infinity) || 0),
+      ...of('drop', (a, b) => a.compliance.d7.pct - b.compliance.d7.pct),
+    ],
+    rest: of(null, (a, b) => a.name.localeCompare(b.name, 'ru')),
   }
-  quiet.sort((x, y) => (y.days ?? Infinity) - (x.days ?? Infinity))
-  drop.sort((x, y) => x.pct - y.pct)
-  return [...quiet, ...drop]
-}
-
-/** The list with the clients who need attention first, the rest in their order. */
-export function sortByAttention(clients) {
-  const first = attentionItems(clients).map(x => x.client)
-  return [...first, ...(clients || []).filter(c => !first.includes(c))]
 }
 
 export const COMPLIANCE_WINDOWS = [{ key: 'd7', label: '7 дней' }, { key: 'd30', label: '30 дней' }, { key: 'd90', label: '90 дней' }]
-/** The three tiles of the client screen: { key, label, pct (text), color, sub }. */
+/** The three tiles of the client screen: { key, label, pct (text), color, sub }. With no days to count, the workouts. */
 export function complianceTiles(compliance) {
   if (!compliance) return []
   return COMPLIANCE_WINDOWS.map(({ key, label }) => {
     const w = compliance[key] || {}
     if (w.pct != null) return { key, label, pct: pctText(w.pct), color: pctColor(w.pct), sub: `выполнено ${w.done} из ${w.planned}` }
-    return { key, label, pct: '–', color: '', sub: compliance.hasSchedule ? 'нечего считать' : `${w.workouts || 0} трен.` }
+    const n = w.workouts || 0
+    return { key, label, pct: String(n), color: '', sub: plural(n, 'тренировка', 'тренировки', 'тренировок') }
   })
 }
