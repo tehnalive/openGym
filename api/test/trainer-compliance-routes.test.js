@@ -107,7 +107,7 @@ test('the client list: compliance for a client with the history open, null (and 
   const w2 = await restartWith(t, app, ['coach', 'c1', 'c2'], old);
 
   const a = await row(w2.who.coach, l1);
-  assert.deepEqual(Object.keys(a.compliance).sort(), ['attention', 'd30', 'd7', 'd90', 'daysSinceLast', 'hasSchedule', 'lastWorkout']);
+  assert.deepEqual(Object.keys(a.compliance).sort(), ['attention', 'd30', 'd7', 'd90', 'daysSinceLast', 'hasSchedule', 'lastWorkout', 'trained30']);
   assert.deepEqual([a.compliance.lastWorkout, a.compliance.daysSinceLast, a.compliance.hasSchedule], [addDays(TODAY, -1), 1, true]);
   assert.deepEqual([a.compliance.d7.planned, a.compliance.d7.done, a.compliance.d7.pct], [7, 3, 43]);
   assert.equal(a.compliance.d90.planned, 90);

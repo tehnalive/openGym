@@ -4,7 +4,8 @@
 //
 //   window      N days ending yesterday; today is in only when a workout is already logged today. The window does not
 //               start before the link did, and a day of pause or archive is not counted either way.
-//   planned     the days of the window whose ISO weekday is in the schedule, minus the paused days
+//   planned     the days of the window the client was expected on (the week and the changes for single dates, trainer.js
+//               expectedOn), minus the paused days
 //   done        planned days with a workout, plus moved sessions: a workout on an unplanned (not paused) day covers a
 //               missed planned day of the SAME ISO week (Monday to Sunday), as many as there are of each, so extra
 //               days of one week never make up for another week. A day is a day: two workouts on it are one.
@@ -12,7 +13,7 @@
 //               next day; for a client without Telegram, whose diary the trainer fills in later, the window begins
 //               at the earlier of the link and the first workout.
 //   pct         round(done / planned * 100), or null when nothing was planned (shown as "no plan", never as 0 %)
-import { addDays, isPaused, pausedOn, validDay } from './trainer.js';
+import { addDays, expectedOn, isPaused, pausedOn, validDay } from './trainer.js';
 
 export const WINDOWS = [7, 30, 90];
 export const QUIET_DAYS = 7;          // no workout for this long: 'quiet'
@@ -45,7 +46,7 @@ const emptyWindow = () => ({ planned: 0, done: 0, pct: null, workouts: 0, from: 
  *  `today` is the trainer's date, the workouts' `d` are the client's own local dates; both are compared as strings.
  *  `tz` is the trainer's zone, to tell on which day the link began. */
 export function complianceOf({ workouts, schedule, link, today, tz } = {}) {
-  const out = { d7: emptyWindow(), d30: emptyWindow(), d90: emptyWindow(), hasSchedule: false, lastWorkout: null, daysSinceLast: null, attention: null };
+  const out = { d7: emptyWindow(), d30: emptyWindow(), d90: emptyWindow(), hasSchedule: false, lastWorkout: null, daysSinceLast: null, trained30: 0, attention: null };
   if (typeof today !== 'string' || !ISO_DATE.test(today)) return out;
   // The training days: one per real calendar date (2026-10-99 is not one). For the percentages only up to today; for "the
   // last workout" up to tomorrow too, as the client's zone may be ahead of the trainer's. Never a negative age.
@@ -60,8 +61,11 @@ export function complianceOf({ workouts, schedule, link, today, tz } = {}) {
   }
   if (last) { out.lastWorkout = last; out.daysSinceLast = Math.max(0, daysBetween(last, today)); }
 
-  const plan = new Set(Array.isArray(schedule && schedule.days) ? schedule.days.filter(d => Number.isInteger(d) && d >= 1 && d <= 7) : []);
-  out.hasSchedule = plan.size > 0;
+  const plan = { schedule, dates: link && link.dates };
+  out.hasSchedule = (Array.isArray(schedule && schedule.days) && schedule.days.some(d => Number.isInteger(d) && d >= 1 && d <= 7))
+    || Object.values((link && link.dates) || {}).some(v => typeof v === 'string');
+  // How much they train whoever counts it: a client who joined yesterday has a month behind them too.
+  out.trained30 = [...trained].filter(d => d > addDays(today, -30)).length;
   const start = link && link.createdAt ? dateIn(link.createdAt, tz) : null;   // the link's first day
   // Where the windows may begin: after the first day unless it has a workout; a diary kept by the trainer from the first workout.
   let begin = start && !trained.has(start) ? addDays(start, 1) : start;
@@ -80,7 +84,7 @@ export function complianceOf({ workouts, schedule, link, today, tz } = {}) {
       const paused = pausedOn(link, d);
       const did = trained.has(d);
       if (did) workoutsIn++;
-      if (plan.has(isoWeekday(d)) && !paused) { planned++; if (did) done++; else missed++; }
+      if (expectedOn(plan, d) && !paused) { planned++; if (did) done++; else missed++; }
       else if (did && !paused) moved++;
     }
     closeWeek();

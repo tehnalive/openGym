@@ -28,7 +28,7 @@ export function routeKey(req, path) {
   const as = (id, tail) => { req.trainerId = id; return req.method + ' /api/trainer/' + tail; };
   const end = req.method === 'DELETE' && /^\/api\/trainer\/(invites|links)\/([^/]+)$/.exec(path);
   if (end) return as(end[2], end[1] + '/{id}');
-  const link = /^\/api\/trainer\/links\/([^/]+)\/(schedule|pause|archive|restore)$/.exec(path);
+  const link = /^\/api\/trainer\/links\/([^/]+)\/(schedule|dates|pause|archive|restore)$/.exec(path);
   if (link) return as(link[1], 'links/{id}/' + link[2]);
   const client = /^\/api\/trainer\/clients\/([^/]+)\/(data|doc|doc\/rev)$/.exec(path);
   if (client) return as(client[1], 'clients/{id}/' + client[2]);

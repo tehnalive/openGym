@@ -106,11 +106,16 @@ export function summaryOf(S, grants) {
 }
 
 // ---- the trainer's week: which days a client comes, and the reminder for it ----
-// Kept on the link (`link.schedule = { days, time, remind }`, days as ISO weekdays 1 = Monday .. 7 = Sunday, time
-// 'HH:MM' or ''), so it ends with the link. The trainer's own time zone is `user.trainer.tz`, sent by the app.
+// Kept on the link, so it ends with the link. The trainer's own time zone is `user.trainer.tz`, sent by the app.
+//   schedule  { days, time, remind, times? }   the usual week: days as ISO weekdays 1 = Monday .. 7 = Sunday, the time
+//             'HH:MM' or '', and `times` for the days with a time of their own ({ "6": "12:00" })
+//   dates     { 'YYYY-MM-DD': 'HH:MM' | '' | null }   what is different on one date: a time (or '') = comes that day,
+//             null = does not. It wins over the week. A session moved to another day is one of each.
 export const REMIND_LEAD_MIN = 60;          // a reminder goes this long before the booked time
 export const REMIND_DEFAULT_AT = '08:00';   // and at this time on a day with no booked time
 export const REMIND_LATE_MIN = 30;          // a booked time that has passed by more than this is not reminded
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** The body of "set the schedule", or an error code with its text. */
 export function checkSchedule(body) {
@@ -119,27 +124,78 @@ export function checkSchedule(body) {
     return { error: 'days-invalid', text: 'Дни недели указаны неверно' };
   }
   const time = body.time == null ? '' : body.time;
-  if (typeof time !== 'string' || (time !== '' && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time))) return { error: 'time-invalid', text: 'Время указано неверно' };
+  if (typeof time !== 'string' || (time !== '' && !HHMM.test(time))) return { error: 'time-invalid', text: 'Время указано неверно' };
   if (body.remind !== undefined && typeof body.remind !== 'boolean') return { error: 'bad-request', text: 'Напоминание включается или выключается' };
   const days = [...new Set(body.days)].sort((a, b) => a - b);
-  return { schedule: { days, time, remind: body.remind === true && days.length > 0 } };
+  const own = body.times == null ? {} : body.times;
+  if (!isRec(own) || !Object.entries(own).every(([d, t]) => /^[1-7]$/.test(d) && typeof t === 'string' && (t === '' || HHMM.test(t)))) return { error: 'time-invalid', text: 'Время указано неверно' };
+  // Only what differs from the common time, on days that are in the week.
+  const times = Object.fromEntries(Object.entries(own).filter(([d, t]) => days.includes(Number(d)) && t !== time));
+  return { schedule: { days, time, remind: body.remind === true && days.length > 0, ...(Object.keys(times).length ? { times } : {}) } };
+}
+
+const isoWeekday = iso => new Date(iso + 'T12:00:00Z').getUTCDay() || 7;
+
+/** Whether the client comes on the date `iso`: { time, once? } (`once`: a change for this date), or null. A pause is a
+ *  separate question (pausedOn). */
+export function expectedOn(link, iso) {
+  const own = isRec(link && link.dates) ? link.dates[iso] : undefined;
+  if (own === null) return null;
+  if (typeof own === 'string') return { time: own, once: true };
+  const s = link && link.schedule, day = isoWeekday(iso);
+  if (!s || !Array.isArray(s.days) || !s.days.includes(day)) return null;
+  return { time: (isRec(s.times) ? s.times[day] : undefined) ?? s.time ?? '' };
+}
+
+export const DATES_BACK = 60;        // how far back a date may still be changed ("he had told me, do not count it")
+export const DATES_KEEP = 100;       // and how long a change is kept: longer than the 90 days compliance looks at
+export const DATES_AHEAD = 366;
+export const DATES_MAX = 200;
+
+/** The body of "change some dates": { changes: [{ date, time } | { date, off: true } | { date, reset: true }] }. */
+export function checkDates(body, today) {
+  const bad = { error: 'bad-request', text: 'Не указано, что поменять' };
+  if (!isRec(body) || !Array.isArray(body.changes) || !body.changes.length || body.changes.length > 14) return bad;
+  const changes = [];
+  for (const c of body.changes) {
+    if (!isRec(c)) return bad;
+    if (!validDay(c.date) || c.date < addDays(today, -DATES_BACK) || c.date > addDays(today, DATES_AHEAD)) return { error: 'date-invalid', text: 'Дата указана неверно' };
+    if (c.off === true) changes.push({ date: c.date, value: null });
+    else if (c.reset === true) changes.push({ date: c.date });
+    else if (typeof c.time === 'string' && (c.time === '' || HHMM.test(c.time))) changes.push({ date: c.date, value: c.time });
+    else return { error: 'time-invalid', text: 'Время указано неверно' };
+  }
+  return { changes };
+}
+
+/** Puts the changes on the link. A change that says what the week says anyway is not kept. False when there are too many. */
+export function applyDates(link, changes, today) {
+  const dates = Object.fromEntries(Object.entries(isRec(link.dates) ? link.dates : {}).filter(([d]) => d >= addDays(today, -DATES_KEEP)));
+  for (const { date, value } of changes) {
+    delete dates[date];
+    const usual = expectedOn({ schedule: link.schedule }, date);
+    if (value === undefined || (value === null ? !usual : usual && usual.time === value)) continue;
+    dates[date] = value;
+  }
+  if (Object.keys(dates).length > DATES_MAX) return false;
+  if (Object.keys(dates).length) link.dates = dates; else delete link.dates;
+  return true;
 }
 
 const minutes = hhmm => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
 
-/** What the reminder tick does for one link right now. `now` = { date, hhmm, weekday } in the trainer's zone
- *  (weekday 0 = Sunday .. 6, as userNow gives it). 'send': tell the trainer; 'skip': mark the day done without a
+/** What the reminder tick does for one link right now. `now` = { date, hhmm } in the trainer's zone. 'send': tell the trainer; 'skip': mark the day done without a
  *  message (the moment has passed); null: not yet, not today, or already done. */
 export function reminderDecision(link, now) {
   const s = link && link.schedule;
-  if (!s || !s.remind || !Array.isArray(s.days) || !s.days.length || link.status !== 'active') return null;
+  if (!s || !s.remind || link.status !== 'active') return null;
   if (isPaused(link, now.date)) return null;   // on pause: no reminder, and nothing to mark as done
-  const iso = now.weekday === 0 ? 7 : now.weekday;
-  if (!s.days.includes(iso) || link.lastRemindDate === now.date) return null;
-  const at = s.time ? Math.max(0, minutes(s.time) - REMIND_LEAD_MIN) : minutes(REMIND_DEFAULT_AT);
+  const comes = expectedOn(link, now.date);
+  if (!comes || link.lastRemindDate === now.date) return null;
+  const at = comes.time ? Math.max(0, minutes(comes.time) - REMIND_LEAD_MIN) : minutes(REMIND_DEFAULT_AT);
   const nowMin = minutes(now.hhmm);
   if (nowMin < at) return null;
-  if (s.time && nowMin > minutes(s.time) + REMIND_LATE_MIN) return 'skip';
+  if (comes.time && nowMin > minutes(comes.time) + REMIND_LATE_MIN) return 'skip';
   return 'send';
 }
 

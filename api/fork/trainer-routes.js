@@ -7,9 +7,10 @@ import { SHARE_BOT, SHARE_APP } from './config.js';
 import {
   checkSchedule, TRAINER_CLIENT_LIMIT, CONSENT_VERSION, INVITE_DAYS, INVITE_DEFAULT_DAYS, INVITE_MAX_OPEN, GRANT_KEYS, CLIENT_LIMIT_MESSAGE, ID_RE,
   newToken, newId, hashToken, inviteLink, displayName, isTrainer, activeLinks, archivedLinks, currentLink, clientLink, inviteState, pruneInvites, checkGrants,
-  trimForTrainer, summaryOf, LABEL_MAX, checkPause, startPause, endPause, archiveLink, restoreLink, pauseOf, isPaused, ARCHIVE_LIMIT, consentCurrent, lifecycleNotice,
+  trimForTrainer, summaryOf, LABEL_MAX, checkPause, startPause, endPause, archiveLink, restoreLink, pauseOf, isPaused, ARCHIVE_LIMIT, consentCurrent, lifecycleNotice, checkDates, applyDates,
 } from './trainer.js';
 import { dateIn } from './trainer-compliance.js';
+import { calendarOf } from './trainer-calendar.js';
 import { managedLinkFor, managedStateIn, managedStateOut, checkCreate, emptyManagedDoc, applyOps, managedView, managedExport, newManagedId } from './trainer-managed.js';
 import { TEMPLATES_MAX, ASSIGN_MAX, buildTemplate, changeTemplate, summaryOf as templateSummary, offerView, writeTemplates, offerSummary, requestIdOf } from './trainer-templates.js';
 
@@ -207,7 +208,8 @@ export function trainerCabinetRoutes({
         const client = db.users.find(u => u.id === link.clientUid);
         if (!client || client.disabled) continue;
         const S = readStateStrict(client.id);
-        clients.push({ linkId: link.id, name: displayName(client), since: link.consentAt, grants: link.grants, ...clientAvatar(client, link), schedule: link.schedule || null,
+        clients.push({ linkId: link.id, name: displayName(client), since: link.consentAt, grants: link.grants, ...clientAvatar(client, link), schedule: link.schedule || null, dates: link.dates || {},
+          ...calendarOf(link, S === UNREADABLE ? null : S, today),
           pause: pauseOf(link, today),
           ...(link.managed ? { managed: true, note: link.note || '' } : {}),
           ...(S && S !== UNREADABLE ? summaryOf(S, link.grants) : {}),
@@ -557,6 +559,27 @@ export function trainerCabinetRoutes({
       try { saveDb(); } catch (error) { undoZone(); throw error; }
       audit(req, 'trainer.schedule', { user, target: db.users.find(u => u.id === link.clientUid) });
       json(res, 200, { schedule: link.schedule });
+    },
+    // One date is different (TG14, section 18): moved, cancelled or added, without touching the usual week. The trainer's own.
+    'PUT /api/trainer/links/{id}/dates': async (req, res) => {
+      const user = trainerCaller(req, res);
+      if (!user) return;
+      const wait = TRAINER_WRITES.take(user.id);
+      if (wait) return tooMany(res, wait);
+      if (!isTrainer(user)) return trainerFail(res, 403, 'not-trainer', 'Сначала включите роль тренера в настройках');
+      const body = await readBody(req);
+      const link = ID_RE.test(req.trainerId || '') ? db.trainerLinks.find(l => l.id === req.trainerId && l.status === 'active' && l.coachUid === user.id) : null;
+      if (!link) return trainerFail(res, 404, 'link-gone', 'Связь не найдена');
+      const today = trainerDayFor(user, body), made = checkDates(body, today);
+      if (made.error) return trainerFail(res, 400, made.error, made.text);
+      const kept = { dates: link.dates, lastRemindDate: link.lastRemindDate };
+      const undo = () => { for (const k of Object.keys(kept)) { if (kept[k] === undefined) delete link[k]; else link[k] = kept[k]; } };
+      if (!applyDates(link, made.changes, today)) { undo(); return trainerFail(res, 409, 'dates-full', 'Слишком много разовых изменений. Поменяйте обычное расписание'); }
+      if (made.changes.some(c => c.date === today)) delete link.lastRemindDate;   // today is another day now: the reminder may go again
+      const undoZone = rememberZone(user, body);
+      try { saveDb(); } catch (error) { undo(); undoZone(); throw error; }
+      audit(req, 'trainer.schedule', { user, target: db.users.find(u => u.id === link.clientUid) });
+      json(res, 200, { dates: link.dates || {} });
     },
     // Pause (TG14): the client stays, the place and the access stay; no reminder, and the days are not held against the
     // client's plan (link.pauses, trainer.js pausedOn). 'until' is the last paused day, null is no end. The trainer's own.

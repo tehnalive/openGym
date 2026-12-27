@@ -379,7 +379,7 @@ test('the trainer sets the days a client comes; only for their own active link; 
 test('the reminder goes once, before the booked time, on the booked days, and not for what has passed', async () => {
   const { reminderDecision, reminderText } = await import('../fork/trainer.js');
   const link = (over = {}) => ({ status: 'active', schedule: { days: [1, 3], time: '18:00', remind: true, ...over } });
-  const at = (weekday, hhmm, date = '2026-11-02') => ({ weekday, hhmm, date });
+  const at = (weekday, hhmm) => ({ weekday, hhmm, date: '2026-11-0' + ((weekday || 7) + 1) });   // Monday is the 2nd
   assert.equal(reminderDecision(link(), at(1, '16:59')), null, 'an hour before, not earlier');
   assert.equal(reminderDecision(link(), at(1, '17:00')), 'send');
   assert.equal(reminderDecision(link(), at(1, '18:20')), 'send');

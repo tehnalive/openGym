@@ -5,7 +5,7 @@ import {
   notificationLang, notificationState, previousWeekRange, publicNotificationPreferences, statsForWorkout, weekStart, weeklySummaryText, workoutNotificationText,
 } from './telegram-notifications.mjs';
 import { cardModel, renderCardPng, workoutCardSvg } from './telegram-card.mjs';
-import { displayName, isTrainer, reminderDecision, reminderText } from './trainer.js';
+import { displayName, expectedOn, isTrainer, reminderDecision, reminderText } from './trainer.js';
 
 export function telegramMessages({ db, saveDb, userNow, readStateCached }) {
   // Telegram messages are a separate, explicit opt-in from web push. All outgoing requests use the
@@ -133,7 +133,7 @@ export function telegramMessages({ db, saveDb, userNow, readStateCached }) {
       const client = db.users.find(u => u.id === link.clientUid);
       link.lastRemindDate = now.date;
       saveDb();
-      if (what === 'send' && client && !client.disabled) void sendTelegramNotification(trainer.telegramId, reminderText(displayName(client), link.schedule.time));
+      if (what === 'send' && client && !client.disabled) void sendTelegramNotification(trainer.telegramId, reminderText(displayName(client), expectedOn(link, now.date)?.time));
     }
   }
   setInterval(trainerRemindersTick, Math.max(1000, +(process.env.TELEGRAM_WEEKLY_TICK_MS || 60000) || 60000)).unref();
