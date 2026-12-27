@@ -22,7 +22,7 @@ beforeAll(async () => {
     Stats: (await import('../views/Stats.jsx')).default,
     Plan: (await import('../views/Plan.jsx')).default,
   }
-}, 60000)   // whole screens load here, which takes longer than the usual 10 s beside the other jobs of fork:check
+})
 afterAll(() => { vi.unstubAllEnvs(); delete window.Telegram })
 
 let root, host

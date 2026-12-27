@@ -46,7 +46,8 @@ if (!flag('hooks')) {
     'lib/i18n-plural.test.js', 'lib/ios-shake-undo.test.js', 'lib/streak-rule.test.js', 'lib/workout-at.test.js'].map(f => 'src/' + f).filter(f => existsSync(join(HERE, 'frontend', f)))
   const bot = readdirSync(join(HERE, 'integration')).filter(f => f.endsWith('.test.mjs')).map(f => 'integration/' + f)
   const jobs = [
-    ['Тесты приложения', node(join(HERE, 'frontend'), [VITEST, 'run', 'src/fork', ...readsAll, '--maxWorkers=50%'])],
+    // The four jobs share the computer, so a test may wait longer for its turn than when it runs alone.
+    ['Тесты приложения', node(join(HERE, 'frontend'), [VITEST, 'run', 'src/fork', ...readsAll, '--maxWorkers=50%', '--testTimeout=60000', '--hookTimeout=60000'])],
     ['Тесты сервера', node(join(HERE, 'api'), ['--test', '--test-concurrency=6', ...found.tests, 'test/openapi-routes.test.js'])],
     ['Тесты бота', node(HERE, ['--test', ...bot])],
     ['Сборка с именем и видом форка', node(join(HERE, 'frontend'), [VITE, 'build', '--logLevel', 'warn'])],
