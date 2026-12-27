@@ -107,7 +107,8 @@ ready)
 switch)
   b=$backups/zhimolost-$id
   [ ! -e "$b" ] || die "Эта версия уже выкладывалась ($b)."
-  mkdir -p "$b"; chmod 700 "$b"
+  # The folder of the backups may belong to root, as the one of a nightly backup does.
+  $S mkdir -p "$b"; $S chown "$(id -u):$(id -g)" "$b"; chmod 700 "$b"
   # Whatever stops this half-way ends here: the version that was running runs again, and its copy gets a name that
   # --back does not look at, so the same commit can be tried once more.
   moved=
@@ -115,7 +116,7 @@ switch)
     trap - EXIT; set +e
     if [ -n "$moved" ]; then put_back "$b"; else dc up -d --no-build >/dev/null 2>&1; fi
     if healthy; then say 'Прежняя версия работает.'; else say 'Прежняя тоже не отвечает, смотрите журнал на сервере.'; fi
-    kept=$backups/failed-$id-$(date +%H%M%S); mv "$b" "$kept"; say "Копия, снятая перед этой попыткой: $kept"
+    kept=$backups/failed-$id-$(date +%H%M%S); $S mv "$b" "$kept"; say "Копия, снятая перед этой попыткой: $kept"
     exit 1
   }
   trap undo EXIT
