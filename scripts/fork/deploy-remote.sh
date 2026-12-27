@@ -28,6 +28,12 @@ healthy() {
   done
   return 1
 }
+# Starts what the tags name now. Compose does not notice a new image of a service that has no `image:` line (the bot), so
+# our three are made anew by name; the tunnel stays up.
+start() {
+  # shellcheck disable=SC2046
+  dc up -d --no-build --force-recreate $(dc config --services | grep -xE 'api|web|bot') >/dev/null 2>&1 && dc up -d --no-build >/dev/null 2>&1
+}
 # Puts the images and the sources of a backup back and starts them. The data stays unless asked for.
 put_back() {
   from=$1 u=$dir/data.bak-unpack
@@ -47,7 +53,7 @@ put_back() {
     aside=$dir/data.bak-$(date +%Y%m%d-%H%M%S); $S mv "$dir/data" "$aside"; $S mv "$u/data" "$dir/data"; $S rmdir "$u"
     say "Данные тоже прежние. Те, что были до этого, лежат в $aside"
   fi
-  dc up -d --no-build >/dev/null 2>&1
+  start
 }
 
 case $phase in
@@ -132,7 +138,7 @@ switch)
   # shellcheck disable=SC2086
   $S rsync -a --delete $KEEP --exclude=/.ready "$next/" "$dir/"
   for i in api:local web:local bot:latest; do $S docker tag "$P-${i%%:*}:$id" "$P-$i"; done
-  if dc up -d --no-build >/dev/null 2>&1 && healthy; then
+  if start && healthy; then
     trap - EXIT
     say "Новая версия поднялась за $(($(date +%s) - t0)) с."
     $S rm -rf "$next"

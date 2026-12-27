@@ -42,7 +42,9 @@ compose) shift; while [ $# -gt 0 ]; do case $1 in --project-directory|-f|--profi
   echo "$*" >> "$SIM/compose.log"
   case $1 in
   stop) : > "$SIM/running"; [ -z "${WRITE_AT_STOP:-}" ] || echo late >> "$SIM/srv/app/data/db.json";;
-  up) cat "$(f opengym-telegram-api:local)" > "$SIM/running";;
+  # As the real one: a service that is not named is only made anew when its `image:` changed, and the bot has no such line.
+  up) cat "$(f opengym-telegram-api:local)" > "$SIM/running"; case " $* " in *" --force-recreate "*" bot "*|*" --force-recreate "*" bot") cat "$(f opengym-telegram-bot:latest)" > "$SIM/bot";; esac;;
+  config) printf 'api\nweb\nbot\ncloudflared\n';;
   ps) echo c1;;
   logs) i=0; while [ $i -lt 400 ]; do echo "line $i 123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"; i=$((i+1)); done;;
   esac;;
@@ -65,11 +67,11 @@ b() { ls -d "$HOME/backups/$1"* 2>/dev/null | wc -l; }
 
 echo 'A. A switch that works, then back, then back with the data'
 fresh a; prepare 20261227-aaaaaaaaa v2; WRITE_AT_STOP=1 go switch 20261227-aaaaaaaaa > "$W/out" 2>&1; rc=$?
-ok 'exit code 0' "[ $rc = 0 ]"; ok 'v2 runs' '[ "$(cat $SIM/running)" = v2 ]'; ok 'new sources, old file gone' '[ "$(cat $A/code.txt)" = v2 ] && [ ! -e $A/only-old.txt ]'
+ok 'exit code 0' "[ $rc = 0 ]"; ok 'v2 runs, the bot too, the tunnel is left alone' '[ "$(cat $SIM/running)" = v2 ] && [ "$(cat $SIM/bot)" = v2 ] && ! grep -q "force-recreate.*cloudflared" $SIM/compose.log'; ok 'new sources, old file gone' '[ "$(cat $A/code.txt)" = v2 ] && [ ! -e $A/only-old.txt ]'
 ok 'data, settings and pictures in place' '[ -s $A/data/db.json ] && [ -s $A/.env ] && [ -s $A/.secrets/t ] && [ -s $A/catalogue/media/1.gif ]'; ok 'build folder gone' '[ ! -e $A-next ]'
 ok 'the copy has what the server wrote as it stopped' '/usr/bin/tar -xOzf $HOME/backups/zhimolost-20261227-aaaaaaaaa/data.tar.gz data/db.json | grep -q late'
 echo new >> "$A/data/db.json"; go back - > "$W/out" 2>&1; rc=$?
-ok 'back: exit 0, v1 runs, old sources, new entries stay' "[ $rc = 0 ] && [ \"\$(cat \$SIM/running)\" = v1 ] && [ \"\$(cat \$A/code.txt)\" = one ] && [ -e \$A/only-old.txt ] && grep -q new \$A/data/db.json"
+ok 'back: exit 0, v1 runs with its bot, old sources, new entries stay' "[ $rc = 0 ] && [ \"\$(cat \$SIM/running)\" = v1 ] && [ \"\$(cat \$SIM/bot)\" = v1 ] && [ \"\$(cat \$A/code.txt)\" = one ] && [ -e \$A/only-old.txt ] && grep -q new \$A/data/db.json"
 : > "$SIM/compose.log"; FAIL_TAR=unpack go back - with-data > "$W/out" 2>&1; rc=$?
 ok 'back with data on a full disk: refused before anything is touched' "[ $rc = 1 ] && [ ! -s \$SIM/compose.log ] && grep -q new \$A/data/db.json && [ ! -e \$A/data.bak-unpack ]"
 go back - with-data > "$W/out" 2>&1; rc=$?
