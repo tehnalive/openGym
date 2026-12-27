@@ -29,7 +29,7 @@ if (![host, dir, profiles].every(v => /^[\w./,@-]+$/.test(v) && !v.startsWith('-
 /** One command on the server; `input` is a stream or a text for its stdin. What it prints is shown as it comes. */
 function ssh(command, input, { quiet = false } = {}) {
   return new Promise((done, fail) => {
-    const p = spawn('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', host, command], { windowsHide: true })
+    const p = spawn('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=8', host, command], { windowsHide: true })
     let out = ''
     for (const s of [p.stdout, p.stderr]) s.on('data', d => { out += d; if (!quiet) process.stdout.write(d) })
     p.on('error', fail)
@@ -87,7 +87,9 @@ const ready = (await phase('ready', '-', '', { quiet: true })).out.match(/^READY
 if (!ready) stop('Сначала подготовка: npm run fork:deploy')
 const [, id, origin] = ready
 if (!id.endsWith('-' + commit)) stop(`На сервере подготовлен другой коммит (${id}), здесь ${commit}. Повторите подготовку: npm run fork:deploy`)
-if (!(await phase('switch', id)).ok) process.exit(1)
+const switched = await phase('switch', id)
+if (switched.code === 255) stop(`\nСвязь с сервером прервалась. Переключение там идёт дальше само и кончится новой версией или прежней.\nЧерез три минуты откройте ${origin}: какая версия стоит, видно внизу настроек. Вернуть прежнюю: npm run fork:deploy -- --back`)
+if (!switched.ok) process.exit(1)
 
 say('Проверка снаружи.')
 const get = async path => { try { const r = await fetch(origin + path, { signal: AbortSignal.timeout(15000) }); return { status: r.status, text: await r.text() } } catch (e) { return { status: 0, text: String(e.cause || e) } } }

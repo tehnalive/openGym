@@ -2,10 +2,12 @@
 # The half of deploy.mjs that runs on the server, sent over ssh: sh -s -- <phase> <dir> <id> <profiles> [more].
 # It prints no secret and nothing from a diary. A backup of everything it replaces is made before it is replaced.
 set -eu
+# The connection may go away in the middle: what was started here still runs to its end, or to its way back.
+trap '' HUP INT PIPE
 phase=$1 dir=$2 id=$3 profiles=$4 more=${5:-}
 next=$dir-next backups=$HOME/backups P=opengym-telegram
 S=; [ "$(id -u)" = 0 ] || S='sudo -n'
-say() { printf '   %s\n' "$*"; }
+say() { printf '   %s\n' "$*" 2>/dev/null || :; }
 die() { say "$*"; exit 1; }
 # The owner's own files beside the sources: never overwritten, never deleted.
 KEEP='--exclude=/data --exclude=/.env --exclude=/.secrets --exclude=/coach-auth --exclude=/compose.admin.yml --exclude=*.bak*'
@@ -30,12 +32,16 @@ healthy() {
 put_back() {
   from=$1
   for i in api:local web:local bot:latest; do $S docker tag "$P-${i%%:*}:before-${from##*zhimolost-}" "$P-$i"; done
-  t=$(mktemp -d /var/tmp/zhimolost.XXXXXX); $S tar -C "$t" -xzf "$from/sources.tar.gz"
+  # Only a whole set of sources may be laid over the folder: rsync deletes there what the set does not have.
+  t=$(mktemp -d /var/tmp/zhimolost.XXXXXX)
   # shellcheck disable=SC2086
-  $S rsync -a --delete $KEEP --exclude=/catalogue/media "$t/" "$dir/"; $S rm -rf "$t"
+  if $S tar -C "$t" -xzf "$from/sources.tar.gz"; then $S rsync -a --delete $KEEP --exclude=/catalogue/media "$t/" "$dir/"; else say 'Исходники из копии не распаковались. Образы прежние.'; fi
+  $S rm -rf "$t"
   if [ "$more" = with-data ]; then
+    # Unpacked beside first, so a full disk stops this before the data of now is moved.
+    u=$dir/data.bak-unpack; $S rm -rf "$u"; $S mkdir "$u"; $S tar -C "$u" -xzf "$from/data.tar.gz" data
     dc stop api >/dev/null 2>&1
-    aside=$dir/data.bak-$(date +%Y%m%d-%H%M%S); $S mv "$dir/data" "$aside"; $S tar -C "$dir" -xzf "$from/data.tar.gz" data
+    aside=$dir/data.bak-$(date +%Y%m%d-%H%M%S); $S mv "$dir/data" "$aside"; $S mv "$u/data" "$dir/data"; $S rmdir "$u"
     say "Данные тоже прежние. Те, что были до этого, лежат в $aside"
   fi
   dc up -d --no-build >/dev/null 2>&1
@@ -46,6 +52,8 @@ open)
   $S test -f "$dir/compose.telegram.yml" || die "В папке $dir нет проекта."
   if $S test -e "$next/data" || $S test -e "$next/.env"; then die "$next это не папка сборки, не трогаю."; fi
   $S rm -rf "$next"; $S mkdir -p "$next/catalogue"
+  # A rehearsal that was killed leaves its copy of the diaries behind.
+  $S find /var/tmp -maxdepth 1 -name 'zhimolost.*' -mmin +60 -exec rm -rf {} + 2>/dev/null || :
   ;;
 
 media)
@@ -97,38 +105,48 @@ switch)
   b=$backups/zhimolost-$id
   [ ! -e "$b" ] || die "Эта версия уже выкладывалась ($b)."
   mkdir -p "$b"; chmod 700 "$b"
+  # Whatever stops this half-way ends here: the version that was running runs again, and its copy gets a name that
+  # --back does not look at, so the same commit can be tried once more.
+  moved=
+  undo() {
+    trap - EXIT; set +e
+    if [ -n "$moved" ]; then put_back "$b"; else dc up -d --no-build >/dev/null 2>&1; fi
+    if healthy; then say 'Прежняя версия работает.'; else say 'Прежняя тоже не отвечает, смотрите журнал на сервере.'; fi
+    kept=$backups/failed-$id-$(date +%H%M%S); mv "$b" "$kept"; say "Копия, снятая перед этой попыткой: $kept"
+    exit 1
+  }
+  trap undo EXIT
   for i in api:local web:local bot:latest; do $S docker tag "$P-$i" "$P-${i%%:*}:before-$id"; done
   # shellcheck disable=SC2086
   $S tar -C "$dir" --exclude=./data --exclude='./data.bak*' --exclude=./.env --exclude=./.secrets --exclude=./catalogue/media -czf "$b/sources.tar.gz" .
-  trap 'dc up -d --no-build >/dev/null 2>&1 || true' EXIT
   t0=$(date +%s)
   dc stop api >/dev/null 2>&1   # it writes its last changes as it stops, so the copy below has everything
   $S tar -C "$dir" -czf "$b/data.tar.gz" data .env compose.telegram.yml $($S test -d "$dir/.secrets" && echo .secrets)
   $S gzip -t "$b/data.tar.gz" "$b/sources.tar.gz"; $S chown "$(id -u):$(id -g)" "$b"/*; chmod 600 "$b"/*
   say "Копия данных и прежней версии: $b"
+  moved=1
   # shellcheck disable=SC2086
   $S rsync -a --delete $KEEP --exclude=/.ready "$next/" "$dir/"
   for i in api:local web:local bot:latest; do $S docker tag "$P-${i%%:*}:$id" "$P-$i"; done
-  trap - EXIT
   if dc up -d --no-build >/dev/null 2>&1 && healthy; then
+    trap - EXIT
     say "Новая версия поднялась за $(($(date +%s) - t0)) с."
     $S rm -rf "$next"
-    # The images of the last two switches stay for the way back, older ones of ours go.
+    # The images of this switch and of one more stay for the way back, the other ones of ours go.
     for i in api web bot; do for tag in 'before-20' '20'; do
-      $S docker image ls --format '{{.Tag}}' "$P-$i" | grep "^$tag" | sort -r | tail -n +3 | while read -r old; do $S docker rmi "$P-$i:$old" >/dev/null 2>&1 || true; done
+      $S docker image ls --format '{{.Tag}}' "$P-$i" | grep "^$tag" | grep -v "$id\$" | sort -r | tail -n +2 | while read -r old; do $S docker rmi "$P-$i:$old" >/dev/null 2>&1 || true; done
     done; done
   else
     say 'Новая версия не поднялась, возвращаю прежнюю. Её журнал:'
-    dc logs --no-color --tail 25 api web bot 2>&1 | masked
-    put_back "$b"
-    if healthy; then say 'Прежняя версия работает.'; else say 'Прежняя тоже не отвечает, смотрите журнал на сервере.'; fi
-    exit 1
+    dc logs --no-color --tail 25 api web bot 2>&1 | masked 2>/dev/null || :
+    exit 1   # undo does the rest
   fi
   ;;
 
 back)
   b=$(ls -d "$backups"/zhimolost-* 2>/dev/null | while read -r d; do [ -f "$d/sources.tar.gz" ] && printf '%s %s\n' "$(stat -c %Y "$d/sources.tar.gz")" "$d"; done | sort -rn | head -1 | cut -d' ' -f2-)
   [ -n "$b" ] || die 'Копий от этой команды на сервере нет.'
+  [ "$more" != with-data ] || $S gzip -t "$b/data.tar.gz" || die 'Копия данных повреждена. Ничего не менял.'
   say "Возвращаю версию до ${b##*zhimolost-}."
   put_back "$b"
   if healthy; then say 'Работает.'; else die 'Не поднялась, смотрите журнал на сервере.'; fi
